@@ -48,6 +48,8 @@ The database and thumbnails go in the operating system's local app data folder. 
 
 The `PIXTAG_DATA_DIR` environment variable overrides this, which is handy for testing. If the folder is unavailable, pixtag says so instead of opening an empty library.
 
+Thumbnails are made once per photo and kept in the `thumbs` folder there, even after you remove a folder from pixtag, so adding it again takes seconds. You can delete `thumbs` to free space while pixtag is closed; rescanning a folder makes its thumbnails again.
+
 ## Development
 
 Requirements: Node.js 22+, Rust (stable) and the [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your OS. Developed on Windows 11; other platforms are untested.

@@ -4,12 +4,13 @@ use anyhow::{Context, Result, anyhow};
 use exif::{Exif, In, Tag, Value};
 use image::codecs::{jpeg::JpegEncoder, webp::WebPEncoder};
 use image::metadata::Orientation;
-use image::{DynamicImage, ImageDecoder, ImageEncoder, ImageReader};
+use image::{DynamicImage, ImageDecoder, ImageEncoder, ImageReader, RgbImage, RgbaImage};
 use serde::Serialize;
 use std::fs::{self, File, Metadata};
-use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
+use std::io::{BufReader, BufWriter, Cursor, Read, Seek, SeekFrom, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 
 const EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp", "gif", "bmp"];
@@ -53,57 +54,103 @@ pub fn quick_hash(path: &Path) -> Result<String> {
     Ok(hasher.finalize().to_hex()[..32].to_string())
 }
 
-/// Reads metadata and writes `<stem>.jpg` (or `.webp` when the photo has
-/// transparency) into `thumbs_dir`.
-pub fn process(path: &Path, thumbs_dir: &Path, stem: &str) -> Result<Details> {
+/// Reads a photo's size and makes its thumbnail in `thumbs_dir`, named after its
+/// content hash: `.jpg`, or `.webp` when it has transparency. With `cached`, an
+/// existing thumbnail of the same content, that one is used instead.
+pub fn process(
+    path: &Path,
+    thumbs_dir: &Path,
+    hash: &str,
+    cached: Option<&str>,
+) -> Result<Details> {
     // Decoders can panic on malformed files; one bad photo must not stop a scan.
-    catch_unwind(AssertUnwindSafe(|| process_inner(path, thumbs_dir, stem)))
-        .unwrap_or_else(|_| Err(anyhow!("The image decoder crashed on this file")))
+    catch_unwind(AssertUnwindSafe(|| match cached {
+        Some(thumb) => reuse(path, thumb),
+        None => make(path, thumbs_dir, hash),
+    }))
+    .unwrap_or_else(|_| Err(anyhow!("The image decoder crashed on this file")))
 }
 
-fn process_inner(path: &Path, thumbs_dir: &Path, stem: &str) -> Result<Details> {
+fn reuse(path: &Path, thumb: &str) -> Result<Details> {
     let mut decoder = ImageReader::open(path)?
         .with_guessed_format()?
         .into_decoder()?;
-    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
-    let icc = decoder.icc_profile().ok().flatten();
-    let full = DynamicImage::from_decoder(decoder)?;
+    let (_, (width, height)) = orientation_and_size(&mut decoder);
+    Ok(Details {
+        thumb: thumb.to_string(),
+        width,
+        height,
+    })
+}
 
-    let (mut width, mut height) = (full.width(), full.height());
-    let mut thumb = if width.max(height) > THUMB_SIZE {
+fn make(path: &Path, thumbs_dir: &Path, hash: &str) -> Result<Details> {
+    let bytes = fs::read(path)?;
+    let mut decoder = ImageReader::new(Cursor::new(&bytes))
+        .with_guessed_format()?
+        .into_decoder()?;
+    let (orientation, (width, height)) = orientation_and_size(&mut decoder);
+    let icc = decoder.icc_profile().ok().flatten();
+    let full = match decode_webp(&bytes) {
+        Some(image) => image,
+        None => DynamicImage::from_decoder(decoder)?,
+    };
+    let mut thumb = if full.width().max(full.height()) > THUMB_SIZE {
         full.thumbnail(THUMB_SIZE, THUMB_SIZE)
     } else {
         full
     };
     thumb.apply_orientation(orientation);
-    if matches!(
+    Ok(Details {
+        thumb: write_thumb(&thumb, icc, thumbs_dir, hash).context("Could not save thumbnail")?,
+        width,
+        height,
+    })
+}
+
+/// The rotation the camera recorded, and the size once that is applied.
+fn orientation_and_size(decoder: &mut impl ImageDecoder) -> (Orientation, (u32, u32)) {
+    let (width, height) = decoder.dimensions();
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let sideways = matches!(
         orientation,
         Orientation::Rotate90
             | Orientation::Rotate270
             | Orientation::Rotate90FlipH
             | Orientation::Rotate270FlipH
-    ) {
-        (width, height) = (height, width);
-    }
+    );
+    let size = if sideways {
+        (height, width)
+    } else {
+        (width, height)
+    };
+    (orientation, size)
+}
 
-    Ok(Details {
-        thumb: write_thumb(&thumb, icc, thumbs_dir, stem).context("Could not save thumbnail")?,
-        width,
-        height,
-    })
+/// Decodes WebP with libwebp, several times faster than the `image` crate.
+/// Returns `None` for other formats and for animations, which `image` handles.
+fn decode_webp(bytes: &[u8]) -> Option<DynamicImage> {
+    let image = webp::Decoder::new(bytes).decode()?;
+    let (width, height, pixels) = (image.width(), image.height(), image.to_vec());
+    if image.is_alpha() {
+        RgbaImage::from_raw(width, height, pixels).map(Into::into)
+    } else {
+        RgbImage::from_raw(width, height, pixels).map(Into::into)
+    }
 }
 
 fn write_thumb(
     thumb: &DynamicImage,
     icc: Option<Vec<u8>>,
     dir: &Path,
-    stem: &str,
+    hash: &str,
 ) -> Result<String> {
     let transparent =
         thumb.color().has_alpha() && thumb.to_rgba8().pixels().any(|pixel| pixel.0[3] < 255);
-    let name = format!("{stem}.{}", if transparent { "webp" } else { "jpg" });
-    // Write under a temporary name so an interrupted scan leaves no torn file.
-    let partial = dir.join(format!("{name}.tmp"));
+    let name = format!("{hash}.{}", if transparent { "webp" } else { "jpg" });
+    // Write under a temporary name so an interrupted scan leaves no torn file. It
+    // is unique because copies of a photo may be processed at the same time.
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let partial = dir.join(format!("{}.tmp", NEXT.fetch_add(1, Ordering::Relaxed)));
     let mut out = BufWriter::new(File::create(&partial)?);
     if transparent {
         thumb
@@ -120,7 +167,14 @@ fn write_thumb(
     }
     out.flush()?;
     drop(out);
-    fs::rename(&partial, dir.join(&name))?;
+    let target = dir.join(&name);
+    if let Err(error) = fs::rename(&partial, &target) {
+        let _ = fs::remove_file(&partial);
+        // Fine if a copy of this photo got there first and is now in use.
+        if !target.exists() {
+            return Err(error.into());
+        }
+    }
     Ok(name)
 }
 

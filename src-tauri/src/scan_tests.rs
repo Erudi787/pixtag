@@ -370,10 +370,8 @@ fn removing_a_root_leaves_photo_files_alone() {
     let f = Fixture::new();
     let a = f.photo("Sub/a.jpg", 1);
     let (root, _) = f.start();
-    let thumb = f.library.photos(None).unwrap().remove(0).thumb.unwrap();
     f.library.remove_root(root).unwrap();
     assert!(a.exists());
-    assert!(!thumb.exists());
     assert!(f.library.photos(None).unwrap().is_empty());
     assert!(f.library.folders().unwrap().is_empty());
 }
@@ -471,4 +469,60 @@ fn only_present_library_photos_can_be_opened() {
     assert!(f.library.photo_details(id).is_err());
     f.scan(root);
     assert!(f.library.photo_path(id).is_err());
+}
+
+#[test]
+fn adding_a_folder_again_reuses_its_thumbnails() {
+    let f = Fixture::new();
+    write_exif_jpeg(&f.root.join("phone.jpg"));
+    let (root, _) = f.start();
+    let before = f.library.photos(None).unwrap().remove(0);
+    let thumb = before.thumb.unwrap();
+    // A name from an older version, with contents only this test would write.
+    let hash = thumb.file_stem().unwrap().to_str().unwrap();
+    let old_name = thumb.with_file_name(format!("{hash}-7.jpg"));
+    fs::rename(&thumb, &old_name).unwrap();
+    fs::write(&old_name, "kept").unwrap();
+
+    f.library.remove_root(root).unwrap();
+    f.start();
+    let after = f.library.photos(None).unwrap().remove(0);
+    assert_eq!(after.thumb.unwrap(), old_name);
+    assert_eq!(fs::read_to_string(&old_name).unwrap(), "kept");
+    assert_eq!((after.width, after.height), (Some(400), Some(640)));
+}
+
+#[test]
+fn editing_one_copy_keeps_the_thumbnail_the_other_still_uses() {
+    let f = Fixture::new();
+    let a = f.photo("a.jpg", 1);
+    let b = f.root.join("b.jpg");
+    fs::copy(&a, &b).unwrap();
+    let (root, _) = f.start();
+    f.photo("a.jpg", 250);
+    touch(&a, 5);
+    f.scan(root);
+    let photos = f.library.photos(None).unwrap();
+    assert_ne!(photos[0].thumb, photos[1].thumb);
+    assert!(photos.iter().all(|p| p.thumb.as_ref().unwrap().exists()));
+}
+
+#[test]
+fn reads_webp_with_and_without_transparency() {
+    let f = Fixture::new();
+    f.photo("solid.webp", 200);
+    RgbaImage::from_pixel(640, 400, Rgba([200, 90, 40, 100]))
+        .save(f.root.join("clear.webp"))
+        .unwrap();
+    assert_eq!(f.start().1.failed, 0);
+    let pixel = |name: &str| {
+        let photos = f.library.photos(None).unwrap();
+        let photo = photos.iter().find(|p| p.name == name).unwrap();
+        assert_eq!((photo.width, photo.height), (Some(640), Some(400)));
+        let thumb = image::open(photo.thumb.as_ref().unwrap()).unwrap();
+        assert_eq!((thumb.width(), thumb.height()), (320, 200));
+        thumb.to_rgba8().get_pixel(9, 9).0
+    };
+    assert!(pixel("solid.webp")[0].abs_diff(200) < 4);
+    assert!(pixel("clear.webp")[3].abs_diff(100) < 2);
 }

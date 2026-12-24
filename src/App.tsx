@@ -22,6 +22,8 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   // Bumped whenever the library changed, to load it again.
   const [version, setVersion] = useState(0);
+  /** When the last load ended. Infinity while a refresh is under way. */
+  const lastRefresh = useRef(0);
   const refresh = useCallback(() => setVersion((v) => v + 1), []);
 
   useEffect(() => {
@@ -32,19 +34,21 @@ export default function App() {
         setFolders(folders);
         setLoaded({ folderId: selected, photos });
       })
-      .catch((e) => !stale && setError(String(e)));
+      .catch((e) => !stale && setError(String(e)))
+      .finally(() => {
+        lastRefresh.current = Date.now();
+      });
     return () => {
       stale = true;
     };
   }, [selected, version]);
 
-  const lastRefresh = useRef(0);
   useEffect(() => {
     const stop = listen<ScanProgress>("scan-progress", ({ payload }) => {
       setProgress(payload);
       // Let photos appear while the scan runs, without reloading constantly.
       if (payload.stage === "thumbnails" && Date.now() - lastRefresh.current > REFRESH_MS) {
-        lastRefresh.current = Date.now();
+        lastRefresh.current = Infinity;
         refresh();
       }
     });
@@ -81,7 +85,7 @@ export default function App() {
   const removeFolder = (folder: FolderNode) =>
     run(async () => {
       const agreed = await confirm(
-        `Remove "${folder.name}" from pixtag?\n\nYour photo files stay where they are.`,
+        `Remove "${folder.name}" from pixtag?\n\nYour photo files stay where they are. Thumbnails are kept, so adding it again is quick.`,
         { title: "Remove folder", kind: "warning", okLabel: "Remove" },
       );
       if (!agreed) return null;

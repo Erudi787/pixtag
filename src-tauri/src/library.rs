@@ -5,6 +5,7 @@ use crate::image_file::{self, Camera};
 use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, TryLockError};
@@ -119,30 +120,45 @@ impl Library {
         Ok(id)
     }
 
-    /// Forgets a folder and its photos. Never touches the photo files.
+    /// Forgets a folder and its photos. Never touches the photo files, and keeps
+    /// their thumbnails so that adding the folder again is quick.
     pub fn remove_root(&self, id: i64) -> Result<()> {
         let _busy = self.begin_exclusive()?;
         let conn = self.conn();
-        let thumbs: Vec<String> = conn
-            .prepare(&format!(
-                "{SUBTREE} SELECT thumb FROM photos
-                 WHERE thumb IS NOT NULL AND folder_id IN (SELECT id FROM sub)"
-            ))?
-            .query_map([id], |r| r.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
         if conn.execute("DELETE FROM folders WHERE id = ?1 AND is_root = 1", [id])? == 0 {
             bail!("That folder is not in your library");
         }
-        drop(conn);
-        self.delete_thumbs(&thumbs);
         Ok(())
     }
 
-    /// Best effort: a leftover thumbnail only wastes a few kilobytes.
-    pub fn delete_thumbs(&self, names: &[String]) {
+    /// Deletes thumbnails no photo uses. Best effort: a leftover only wastes a
+    /// few kilobytes.
+    pub fn delete_unused_thumbs(&self, names: &[String]) -> Result<()> {
+        let conn = self.conn();
+        let mut in_use = conn.prepare("SELECT 1 FROM photos WHERE thumb = ?1")?;
         for name in names {
-            let _ = fs::remove_file(self.thumbs_dir.join(name));
+            if !in_use.exists([name])? {
+                let _ = fs::remove_file(self.thumbs_dir.join(name));
+            }
         }
+        Ok(())
+    }
+
+    /// Names of the saved thumbnails, by the content hash they start with.
+    pub fn cached_thumbs(&self) -> Result<HashMap<String, String>> {
+        let mut thumbs = HashMap::new();
+        for entry in fs::read_dir(&self.thumbs_dir)? {
+            let Ok(name) = entry?.file_name().into_string() else {
+                continue;
+            };
+            // Older versions added the photo's id: `<hash>-<id>.jpg`.
+            if let Some((hash, _)) = name.split_once(['-', '.'])
+                && !name.ends_with(".tmp")
+            {
+                thumbs.insert(hash.to_string(), name);
+            }
+        }
+        Ok(thumbs)
     }
 
     pub fn folders(&self) -> Result<Vec<Folder>> {

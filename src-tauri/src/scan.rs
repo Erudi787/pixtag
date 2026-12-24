@@ -99,7 +99,8 @@ pub fn scan(
     // Without this check an unplugged drive would mark every photo missing.
     fs::read_dir(&root).with_context(|| format!("Could not open {}", root.display()))?;
 
-    let workers = std::thread::available_parallelism().map_or(2, |n| (n.get() / 2).clamp(1, 6));
+    let workers =
+        std::thread::available_parallelism().map_or(2, |n| (n.get() * 3 / 4).clamp(1, 12));
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(workers)
         .build()?;
@@ -344,8 +345,7 @@ fn match_files(
     summary.missing = mark_missing(&tx, root_id, &walk.seen, &walk.unreadable)?;
     tx.commit()?;
     drop(conn);
-    library.delete_thumbs(&old_thumbs);
-    Ok(())
+    library.delete_unused_thumbs(&old_thumbs)
 }
 
 /// Missing photos come first, so a present one at the same path wins lookups.
@@ -428,6 +428,9 @@ fn make_thumbnails(
         })
         .collect();
 
+    let cached = library.cached_thumbs()?;
+    let cached = &cached;
+
     let total = todo.len();
     let (sender, results) = mpsc::channel::<(i64, Result<Details>)>();
     std::thread::scope(|scope| {
@@ -443,7 +446,8 @@ fn make_thumbnails(
                             _ => image_file::process(
                                 path,
                                 &library.thumbs_dir,
-                                &format!("{hash}-{id}"),
+                                hash,
+                                cached.get(hash).map(String::as_str),
                             ),
                         };
                         let _ = sender.send((*id, result));
