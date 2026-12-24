@@ -4,9 +4,10 @@ import { api, type Photo, type PhotoDetails } from "../api";
 interface Props {
   photo: Photo;
   size: { width: number; height: number } | null;
+  tags: string[];
 }
 
-export function InfoPanel({ photo, size }: Props) {
+export function InfoPanel({ photo, size, tags }: Props) {
   const [result, setResult] = useState<{ id: number; details?: PhotoDetails; error?: string }>();
 
   useEffect(() => {
@@ -24,6 +25,7 @@ export function InfoPanel({ photo, size }: Props) {
   const d = current?.details;
   const megapixels = size && (size.width * size.height) / 1e6;
   const rows: [string, string | null | undefined][] = [
+    ["Tags", tags.join(", ")],
     ["Taken", d?.takenAt && formatDate(d.takenAt)],
     [
       "Dimensions",

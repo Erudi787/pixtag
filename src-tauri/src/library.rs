@@ -2,6 +2,7 @@
 
 use crate::db;
 use crate::image_file::{self, Camera};
+use crate::tags::tag_ids;
 use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -21,6 +22,12 @@ const DATE: &str = "coalesce(taken_at, strftime('%Y-%m-%dT%H:%M:%S',
 /// The order photos are shown in: by name, one folder after another.
 pub const DISPLAY_ORDER: &str = "ORDER BY
     (SELECT path FROM folders WHERE id = folder_id) COLLATE NATURAL_ORDER, name COLLATE NATURAL_ORDER, id";
+
+/// Ids of folders in the library, as `active`. Removed folders keep their rows,
+/// without a root above them, so that adding them again brings back their tags.
+pub const ACTIVE_FOLDERS: &str = "WITH RECURSIVE active(id) AS (
+    SELECT id FROM folders WHERE is_root = 1
+    UNION SELECT f.id FROM folders f JOIN active ON f.parent_id = active.id)";
 
 pub struct Library {
     conn: Mutex<Connection>,
@@ -42,6 +49,7 @@ pub struct Folder {
     pub photo_count: i64,
     /// Thumbnail of the first photo directly inside.
     pub cover: Option<PathBuf>,
+    pub tag_ids: Vec<i64>,
 }
 
 #[derive(Serialize)]
@@ -58,6 +66,7 @@ pub struct Photo {
     pub thumb_error: Option<String>,
     /// Changes when the file's content does.
     pub hash: String,
+    pub tag_ids: Vec<i64>,
 }
 
 /// Read from the file itself when asked for, rather than stored.
@@ -110,8 +119,14 @@ impl Library {
         if let Some((_, root)) = roots.iter().find(|(_, root)| is_within(&path, root)) {
             bail!("Already in your library, through {}", root.display());
         }
-        tx.execute("INSERT INTO folders(path, is_root) VALUES (?1, 1)", [&text])?;
-        let id = tx.last_insert_rowid();
+        // The row may exist already, from when this folder was here before.
+        let id = tx.query_row(
+            "INSERT INTO folders(path, is_root) VALUES (?1, 1)
+             ON CONFLICT(path) DO UPDATE SET path = ?1, is_root = 1, parent_id = NULL
+             RETURNING id",
+            [&text],
+            |r| r.get(0),
+        )?;
         // Roots inside the new one become ordinary subfolders of it.
         for (_, nested) in roots.iter().filter(|(_, root)| is_within(root, &path)) {
             ensure_folder(&tx, nested, &path, id)?;
@@ -120,14 +135,27 @@ impl Library {
         Ok(id)
     }
 
-    /// Forgets a folder and its photos. Never touches the photo files, and keeps
-    /// their thumbnails so that adding the folder again is quick.
+    /// Takes a folder and its photos out of the library. Never touches the photo
+    /// files. Their rows stay, marked missing, so that adding the folder again is
+    /// quick and brings back all tags.
     pub fn remove_root(&self, id: i64) -> Result<()> {
         let _busy = self.begin_exclusive()?;
-        let conn = self.conn();
-        if conn.execute("DELETE FROM folders WHERE id = ?1 AND is_root = 1", [id])? == 0 {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        if tx.execute(
+            "UPDATE folders SET is_root = 0 WHERE id = ?1 AND is_root = 1",
+            [id],
+        )? == 0
+        {
             bail!("That folder is not in your library");
         }
+        tx.execute(
+            &format!(
+                "{SUBTREE} UPDATE photos SET missing = 1 WHERE folder_id IN (SELECT id FROM sub)"
+            ),
+            [id],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -163,18 +191,23 @@ impl Library {
 
     pub fn folders(&self) -> Result<Vec<Folder>> {
         let conn = self.conn();
+        let mut tag_ids = tag_ids(&conn, "folder_tags", "folder_id")?;
         let folders = conn
-            .prepare(
-                "SELECT f.id, f.parent_id, f.path, f.is_root, count(p.id),
+            .prepare(&format!(
+                "{ACTIVE_FOLDERS}
+                 SELECT f.id, f.parent_id, f.path, f.is_root, count(p.id),
                      (SELECT thumb FROM photos
                       WHERE folder_id = f.id AND missing = 0 AND thumb IS NOT NULL
                       ORDER BY name COLLATE NATURAL_ORDER LIMIT 1)
                  FROM folders f LEFT JOIN photos p ON p.folder_id = f.id AND p.missing = 0
-                 GROUP BY f.id ORDER BY f.path COLLATE NATURAL_ORDER",
-            )?
+                 WHERE f.id IN (SELECT id FROM active)
+                 GROUP BY f.id ORDER BY f.path COLLATE NATURAL_ORDER"
+            ))?
             .query_map([], |r| {
+                let id = r.get(0)?;
                 Ok(Folder {
-                    id: r.get(0)?,
+                    id,
+                    tag_ids: tag_ids.remove(&id).unwrap_or_default(),
                     parent_id: r.get(1)?,
                     path: r.get(2)?,
                     is_root: r.get(3)?,
@@ -215,6 +248,7 @@ impl Library {
     /// Photos directly inside a folder, or every photo for `None`.
     pub fn photos(&self, folder_id: Option<i64>) -> Result<Vec<Photo>> {
         let conn = self.conn();
+        let mut tag_ids = tag_ids(&conn, "photo_tags", "photo_id")?;
         let photos = conn
             .prepare(&format!(
                 "SELECT id, name, path, width, height, {DATE}, thumb, thumb_error, file_hash
@@ -223,8 +257,10 @@ impl Library {
                  {DISPLAY_ORDER}"
             ))?
             .query_map([folder_id], |r| {
+                let id = r.get(0)?;
                 Ok(Photo {
-                    id: r.get(0)?,
+                    id,
+                    tag_ids: tag_ids.remove(&id).unwrap_or_default(),
                     name: r.get(1)?,
                     path: r.get(2)?,
                     width: r.get(3)?,

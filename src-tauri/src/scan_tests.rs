@@ -1,4 +1,5 @@
 use super::*;
+use crate::tags::Targets;
 use image::{Rgb, RgbImage, Rgba, RgbaImage};
 use std::time::{Duration, SystemTime};
 use tempfile::TempDir;
@@ -525,4 +526,204 @@ fn reads_webp_with_and_without_transparency() {
     };
     assert!(pixel("solid.webp")[0].abs_diff(200) < 4);
     assert!(pixel("clear.webp")[3].abs_diff(100) < 2);
+}
+
+/// Tag names on a photo, found by its file name, or on a folder, by its path.
+fn tags_on(f: &Fixture, name: &str) -> Vec<String> {
+    let photos = f.library.photos(None).unwrap();
+    let folders = f.library.folders().unwrap();
+    let ids = photos
+        .iter()
+        .find(|p| p.name == name)
+        .map(|p| p.tag_ids.clone())
+        .or_else(|| {
+            let path = f.root.join(name);
+            let folder = folders.iter().find(|x| Path::new(&x.path) == path)?;
+            Some(folder.tag_ids.clone())
+        })
+        .unwrap_or_else(|| panic!("no {name}"));
+    let tags = f.library.tags().unwrap();
+    let on = |id: &i64| tags.iter().find(|t| t.id == *id).unwrap().name.clone();
+    let mut names: Vec<_> = ids.iter().map(on).collect();
+    names.sort();
+    names
+}
+
+fn photo_target(f: &Fixture, names: &[&str]) -> Targets {
+    Targets {
+        photo_ids: names.iter().map(|name| f.id_of(name)).collect(),
+        ..Targets::default()
+    }
+}
+
+fn folder_target(f: &Fixture, name: &str) -> Targets {
+    let path = f.root.join(name);
+    let folders = f.library.folders().unwrap();
+    let folder = folders.iter().find(|x| Path::new(&x.path) == path).unwrap();
+    Targets {
+        folder_ids: vec![folder.id],
+        ..Targets::default()
+    }
+}
+
+#[test]
+fn tags_are_shared_reused_and_cleaned_up() {
+    let f = Fixture::new();
+    f.photo("a.jpg", 1);
+    f.photo("b.jpg", 2);
+    f.photo("Trip/c.jpg", 3);
+    f.start();
+    let (a, both) = (
+        photo_target(&f, &["a.jpg"]),
+        photo_target(&f, &["a.jpg", "b.jpg"]),
+    );
+    f.library.add_tag(&a, "  Summer   Trip ").unwrap();
+    f.library.add_tag(&both, "summer trip").unwrap();
+    f.library
+        .add_tag(&folder_target(&f, "Trip"), "SUMMER TRIP")
+        .unwrap();
+    let tags = f.library.tags().unwrap();
+    assert_eq!(tags.len(), 1);
+    assert_eq!((tags[0].name.as_str(), tags[0].uses), ("Summer Trip", 3));
+    assert!(
+        tags_on(&f, "c.jpg").is_empty(),
+        "folder tags stay on the folder"
+    );
+
+    f.library.add_tag(&a, "Été").unwrap();
+    f.library.add_tag(&a, "été").unwrap();
+    assert_eq!(tags_on(&f, "a.jpg"), ["Summer Trip", "Été"]);
+
+    f.library.remove_tag(&both, tags[0].id).unwrap();
+    assert_eq!(tags_on(&f, "Trip"), ["Summer Trip"]);
+    f.library
+        .remove_tag(&folder_target(&f, "Trip"), tags[0].id)
+        .unwrap();
+    assert_eq!(f.library.tags().unwrap().len(), 1, "unused tag is gone");
+
+    assert!(f.library.add_tag(&a, "  ").is_err());
+    assert!(f.library.add_tag(&a, &"x".repeat(61)).is_err());
+    let nothing = Targets {
+        photo_ids: vec![9999],
+        folder_ids: vec![9999],
+    };
+    f.library.add_tag(&nothing, "ghost").unwrap();
+    assert_eq!(f.library.tags().unwrap().len(), 1);
+}
+
+#[test]
+fn tags_survive_removing_and_adding_a_folder_again() {
+    let f = Fixture::new();
+    f.photo("Trip/a.jpg", 1);
+    f.photo("b.jpg", 2);
+    let (root, _) = f.start();
+    f.library
+        .add_tag(&photo_target(&f, &["a.jpg"]), "beach")
+        .unwrap();
+    f.library
+        .add_tag(&folder_target(&f, "Trip"), "2024")
+        .unwrap();
+
+    f.library.remove_root(root).unwrap();
+    assert!(f.library.folders().unwrap().is_empty());
+    assert!(f.library.photos(None).unwrap().is_empty());
+    assert!(f.library.tags().unwrap().iter().all(|t| t.uses == 0));
+
+    // Even when only the subfolder comes back, and the rest later.
+    let trip = f.library.add_root(&f.root.join("Trip")).unwrap();
+    assert_eq!(f.scan(trip).returned, 1);
+    assert_eq!(tags_on(&f, "a.jpg"), ["beach"]);
+    assert_eq!(tags_on(&f, "Trip"), ["2024"]);
+    let (_, summary) = f.start();
+    assert_eq!((summary.returned, summary.added), (1, 0));
+    assert_eq!(f.names(), ["a.jpg", "b.jpg"]);
+    assert_eq!(tags_on(&f, "Trip"), ["2024"]);
+    assert_eq!(f.library.folders().unwrap().len(), 2);
+}
+
+#[test]
+fn tags_follow_photos_out_of_a_removed_folder() {
+    let f = Fixture::new();
+    let a = f.photo("a.jpg", 1);
+    let (root, _) = f.start();
+    f.library
+        .add_tag(&photo_target(&f, &["a.jpg"]), "beach")
+        .unwrap();
+    f.library.remove_root(root).unwrap();
+    let other = f.root.with_file_name("Other");
+    fs::create_dir(&other).unwrap();
+    fs::rename(&a, other.join("z.jpg")).unwrap();
+    let id = f.library.add_root(&other).unwrap();
+    f.scan(id);
+    assert_eq!(tags_on(&f, "z.jpg"), ["beach"]);
+}
+
+#[test]
+fn tags_follow_renamed_photos_and_folders() {
+    let f = Fixture::new();
+    f.photo("Trip/Day 1/a.jpg", 1);
+    f.photo("Trip/Day 2/b.jpg", 2);
+    f.photo("Stay/c.jpg", 3);
+    f.photo("Stay/d.jpg", 4);
+    let (root, _) = f.start();
+    f.library
+        .add_tag(&photo_target(&f, &["a.jpg"]), "beach")
+        .unwrap();
+    for (folder, tag) in [("Trip", "japan"), ("Trip/Day 1", "tokyo"), ("Stay", "home")] {
+        f.library.add_tag(&folder_target(&f, folder), tag).unwrap();
+    }
+    fs::rename(f.root.join("Trip"), f.root.join("Kyoto 2024")).unwrap();
+    fs::rename(f.root.join("Stay/c.jpg"), f.root.join("Kyoto 2024/c.jpg")).unwrap();
+    f.scan(root);
+    assert_eq!(tags_on(&f, "a.jpg"), ["beach"]);
+    assert_eq!(tags_on(&f, "Kyoto 2024"), ["japan"]);
+    assert_eq!(tags_on(&f, "Kyoto 2024/Day 1"), ["tokyo"]);
+    assert!(tags_on(&f, "Kyoto 2024/Day 2").is_empty());
+    assert_eq!(tags_on(&f, "Stay"), ["home"], "it still exists");
+    assert!(f.library.tags().unwrap().iter().all(|t| t.uses == 1));
+}
+
+#[test]
+fn identical_copies_keep_their_own_tags_when_their_folder_is_renamed() {
+    let f = Fixture::new();
+    let first = f.photo("Trip/One/a.jpg", 1);
+    for copy in ["Trip/One/b.jpg", "Trip/Two/c.jpg", "Trip/Two/d.jpg"] {
+        fs::create_dir_all(f.root.join(copy).parent().unwrap()).unwrap();
+        fs::copy(&first, f.root.join(copy)).unwrap();
+    }
+    let (root, _) = f.start();
+    let names = ["a.jpg", "b.jpg", "c.jpg", "d.jpg"];
+    for name in names {
+        f.library.add_tag(&photo_target(&f, &[name]), name).unwrap();
+    }
+    fs::rename(f.root.join("Trip"), f.root.join("Kyoto")).unwrap();
+    fs::rename(
+        f.root.join("Kyoto/One/a.jpg"),
+        f.root.join("Kyoto/One/0.jpg"),
+    )
+    .unwrap();
+    f.scan(root);
+    assert_eq!(tags_on(&f, "0.jpg"), ["a.jpg"]);
+    for name in &names[1..] {
+        assert_eq!(tags_on(&f, name), [*name]);
+    }
+}
+
+#[test]
+fn moving_photos_into_an_existing_folder_leaves_its_tags_alone() {
+    let f = Fixture::new();
+    f.photo("Trip/a.jpg", 1);
+    f.photo("All/b.jpg", 250);
+    let (root, _) = f.start();
+    f.library
+        .add_tag(&folder_target(&f, "Trip"), "japan")
+        .unwrap();
+    f.library
+        .add_tag(&photo_target(&f, &["a.jpg"]), "beach")
+        .unwrap();
+    fs::rename(f.root.join("Trip/a.jpg"), f.root.join("All/a.jpg")).unwrap();
+    fs::remove_dir(f.root.join("Trip")).unwrap();
+    f.scan(root);
+    assert_eq!(tags_on(&f, "a.jpg"), ["beach"]);
+    assert!(tags_on(&f, "All").is_empty());
 }

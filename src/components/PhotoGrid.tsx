@@ -1,8 +1,16 @@
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { Photo } from "../api";
 import { plural, type FolderNode } from "../folders";
+import { folderKey, photoKey, type Selection } from "../selection";
 
 const MIN_TILE = 168;
 const GAP = 12;
@@ -12,6 +20,11 @@ const CAPTION = 24;
 interface Props {
   folders: FolderNode[];
   photos: Photo[];
+  selection: Selection;
+  /** Names of the given tags. */
+  tagNames: (ids: number[]) => string[];
+  onSelect: (selection: Selection) => void;
+  onTag: (key: string) => void;
   onOpenFolder: (id: number) => void;
   onOpenPhoto: (photo: Photo) => void;
   /** A photo to scroll to and focus, such as the last one viewed. */
@@ -19,7 +32,9 @@ interface Props {
 }
 
 /** Shows folders, then photos, rendering only the rows near the visible area. */
-export function PhotoGrid({ folders, photos, onOpenFolder, onOpenPhoto, reveal }: Props) {
+export function PhotoGrid(props: Props) {
+  const { folders, photos, selection, tagNames, onSelect, onTag } = props;
+  const { onOpenFolder, onOpenPhoto, reveal } = props;
   const scroller = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
 
@@ -32,11 +47,55 @@ export function PhotoGrid({ folders, photos, onOpenFolder, onOpenPhoto, reveal }
   }, []);
 
   const count = folders.length + photos.length;
+  const keyAt = (index: number) =>
+    index < folders.length
+      ? folderKey(folders[index].id)
+      : photoKey(photos[index - folders.length].id);
+
+  /** The tile selected last, where a Shift+click range starts. */
+  const anchor = useRef<string | null>(null);
+  const toggle = (index: number, range: boolean) => {
+    const key = keyAt(index);
+    const next = new Set(selection);
+    let start = -1;
+    for (let i = 0; range && start < 0 && i < count; i++)
+      if (keyAt(i) === anchor.current) start = i;
+    if (start >= 0) {
+      for (let i = Math.min(start, index); i <= Math.max(start, index); i++) next.add(keyAt(i));
+    } else if (!next.delete(key)) {
+      next.add(key);
+    }
+    anchor.current = key;
+    onSelect(next);
+  };
+
   const tileAt = (index: number) => {
     const folder = folders[index];
-    if (folder) return <FolderTile key={`f${folder.id}`} folder={folder} onOpen={onOpenFolder} />;
     const photo = photos[index - folders.length];
-    return photo && <PhotoTile key={photo.id} photo={photo} onOpen={onOpenPhoto} />;
+    if (!folder && !photo) return null;
+    const key = keyAt(index);
+    const tile = {
+      id: key,
+      name: (folder ?? photo).name,
+      tags: tagNames((folder ?? photo).tagIds),
+      selected: selection.has(key),
+      onToggle: (range: boolean) => toggle(index, range),
+      onTag: () => onTag(key),
+    };
+    /** Opens the tile, unless the click is meant to select it. */
+    const click = (open: () => void) => (event: MouseEvent) => {
+      if (event.ctrlKey || event.shiftKey || selection.size > 0) toggle(index, event.shiftKey);
+      else open();
+    };
+    return (
+      <Tile key={key} {...tile}>
+        {folder ? (
+          <FolderTile folder={folder} onClick={click(() => onOpenFolder(folder.id))} />
+        ) : (
+          <PhotoTile photo={photo} onClick={click(() => onOpenPhoto(photo))} />
+        )}
+      </Tile>
+    );
   };
 
   const inner = Math.max(width - PADDING * 2, 0);
@@ -70,7 +129,13 @@ export function PhotoGrid({ folders, photos, onOpenFolder, onOpenPhoto, reveal }
   useEffect(() => (reveal ? revealPhoto(reveal) : undefined), [reveal]);
 
   return (
-    <div className="grid" ref={scroller} tabIndex={0} aria-label="Photos">
+    <div
+      className="grid"
+      data-selecting={selection.size > 0 || undefined}
+      ref={scroller}
+      tabIndex={0}
+      aria-label="Photos"
+    >
       <div role="list" style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
         {virtualizer.getVirtualItems().map((row) => (
           <div
@@ -92,47 +157,84 @@ export function PhotoGrid({ folders, photos, onOpenFolder, onOpenPhoto, reveal }
   );
 }
 
-function FolderTile({ folder, onOpen }: { folder: FolderNode; onOpen: (id: number) => void }) {
+interface TileProps {
+  id: string;
+  name: string;
+  tags: string[];
+  selected: boolean;
+  onToggle: (range: boolean) => void;
+  onTag: () => void;
+  children: ReactNode;
+}
+
+/** What photo and folder tiles share: selecting them, and their tags. */
+function Tile({ id, name, tags, selected, onToggle, onTag, children }: TileProps) {
   return (
-    <div role="listitem">
+    <div
+      role="listitem"
+      className="tile"
+      data-key={id}
+      data-selected={selected || undefined}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        onTag();
+      }}
+    >
+      {children}
       <button
-        className="folder-tile"
-        title={folder.path}
-        aria-label={`Open ${folder.name}, ${plural(folder.total, "photo")}`}
-        onClick={() => onOpen(folder.id)}
+        className="check"
+        role="checkbox"
+        aria-checked={selected}
+        aria-label={`Select ${name}`}
+        onClick={(event) => onToggle(event.shiftKey)}
       >
-        <span className="folder-cover">
-          {folder.cover && (
-            <img src={convertFileSrc(folder.cover)} alt="" decoding="async" draggable={false} />
-          )}
-        </span>
-        <span className="folder-caption">
-          <span>{folder.name}</span>
-          <span>{folder.total.toLocaleString()}</span>
-        </span>
+        <svg viewBox="0 0 12 12" aria-hidden="true">
+          <path d="m2.5 6.5 2.5 2.5 4.5-5.5" />
+        </svg>
       </button>
+      {tags.length > 0 && (
+        <span className="tile-tags" title={tags.join(", ")}>
+          {tags.join(", ")}
+        </span>
+      )}
     </div>
   );
 }
 
-function PhotoTile({ photo, onOpen }: { photo: Photo; onOpen: (photo: Photo) => void }) {
+type Click = (event: MouseEvent) => void;
+
+function FolderTile({ folder, onClick }: { folder: FolderNode; onClick: Click }) {
   return (
-    <div role="listitem">
-      <button
-        className="photo-tile"
-        data-photo={photo.id}
-        title={photo.path}
-        onClick={() => onOpen(photo)}
-      >
-        {photo.thumb ? (
-          <img src={convertFileSrc(photo.thumb)} alt="" decoding="async" draggable={false} />
-        ) : (
-          <span className="no-thumb" title={photo.thumbError ?? undefined}>
-            {photo.thumbError ? "Can't preview this file" : ""}
-          </span>
+    <button
+      className="folder-tile"
+      title={folder.path}
+      aria-label={`Open ${folder.name}, ${plural(folder.total, "photo")}`}
+      onClick={onClick}
+    >
+      <span className="folder-cover">
+        {folder.cover && (
+          <img src={convertFileSrc(folder.cover)} alt="" decoding="async" draggable={false} />
         )}
-        <span className="photo-name">{photo.name}</span>
-      </button>
-    </div>
+      </span>
+      <span className="folder-caption">
+        <span>{folder.name}</span>
+        <span>{folder.total.toLocaleString()}</span>
+      </span>
+    </button>
+  );
+}
+
+function PhotoTile({ photo, onClick }: { photo: Photo; onClick: Click }) {
+  return (
+    <button className="photo-tile" data-photo={photo.id} title={photo.path} onClick={onClick}>
+      {photo.thumb ? (
+        <img src={convertFileSrc(photo.thumb)} alt="" decoding="async" draggable={false} />
+      ) : (
+        <span className="no-thumb" title={photo.thumbError ?? undefined}>
+          {photo.thumbError ? "Can't preview this file" : ""}
+        </span>
+      )}
+      <span className="photo-name">{photo.name}</span>
+    </button>
   );
 }

@@ -1,19 +1,27 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { confirm, open } from "@tauri-apps/plugin-dialog";
-import { api, type Folder, type Photo, type ScanProgress } from "./api";
+import { api, type Folder, type Photo, type ScanProgress, type Tag } from "./api";
 import { PhotoGrid } from "./components/PhotoGrid";
 import { Sidebar } from "./components/Sidebar";
+import { TagEditor } from "./components/TagEditor";
 import { Viewer } from "./components/Viewer";
-import { buildTree, describeScan, pathTo, plural, type FolderNode } from "./folders";
+import { buildTree, describeScan, folderName, pathTo, plural, type FolderNode } from "./folders";
+import { folderKey, photoKey, toTargets, type Selection } from "./selection";
 
 const REFRESH_MS = 1000;
+const NOTHING: Selection = new Set();
 
 export default function App() {
   const [folders, setFolders] = useState<Folder[] | null>(null);
   // Remembers whose photos these are, so a newly opened folder never shows old ones.
   const [loaded, setLoaded] = useState<{ folderId: number | null; photos: Photo[] } | null>(null);
+  const [tags, setTags] = useState<Tag[]>([]);
+  /** The open folder. */
   const [selected, setSelected] = useState<number | null>(null);
+  const [selection, setSelection] = useState<Selection>(NOTHING);
+  /** Keys of what the tag editor is open for. */
+  const [tagging, setTagging] = useState<string[] | null>(null);
   const [viewing, setViewing] = useState<Photo | null>(null);
   const [lastViewed, setLastViewed] = useState<Photo | null>(null);
   const [busy, setBusy] = useState(false);
@@ -28,10 +36,11 @@ export default function App() {
 
   useEffect(() => {
     let stale = false;
-    Promise.all([api.listFolders(), api.listPhotos(selected)])
-      .then(([folders, photos]) => {
+    Promise.all([api.listFolders(), api.listPhotos(selected), api.listTags()])
+      .then(([folders, photos, tags]) => {
         if (stale) return;
         setFolders(folders);
+        setTags(tags);
         setLoaded({ folderId: selected, photos });
       })
       .catch((e) => !stale && setError(String(e)))
@@ -71,6 +80,11 @@ export default function App() {
     }
   }
 
+  const openFolder = (id: number | null) => {
+    setSelected(id);
+    setSelection(NOTHING);
+  };
+
   const scan = async (id: number) => describeScan(await api.scanFolder(id));
 
   const addFolder = () =>
@@ -78,19 +92,19 @@ export default function App() {
       const path = await open({ directory: true, title: "Add a folder of photos" });
       if (!path) return null;
       const id = await api.addFolder(path);
-      setSelected(id);
+      openFolder(id);
       return scan(id);
     });
 
   const removeFolder = (folder: FolderNode) =>
     run(async () => {
       const agreed = await confirm(
-        `Remove "${folder.name}" from pixtag?\n\nYour photo files stay where they are. Thumbnails are kept, so adding it again is quick.`,
+        `Remove "${folder.name}" from pixtag?\n\nYour photo files stay where they are. Thumbnails and tags are kept, in case you add it again.`,
         { title: "Remove folder", kind: "warning", okLabel: "Remove" },
       );
       if (!agreed) return null;
       await api.removeFolder(folder.id);
-      setSelected(null);
+      openFolder(null);
       return `Removed ${folder.name}. Its photo files were not touched.`;
     });
 
@@ -102,6 +116,53 @@ export default function App() {
   // Looked up each time, because a running scan can change the list.
   const viewIndex = (viewing && photos?.findIndex((photo) => photo.id === viewing.id)) ?? -1;
 
+  const tagNamesById = useMemo(() => new Map(tags.map((tag) => [tag.id, tag.name])), [tags]);
+  // In the order of `tags`, which is alphabetical.
+  const tagNames = (ids: number[]) =>
+    ids.length === 0 ? [] : [...tagNamesById].filter(([id]) => ids.includes(id)).map(([, n]) => n);
+
+  // A scan or another folder can take away what was selected.
+  const present = useMemo(() => {
+    const items = new Map<string, { name: string; tagIds: number[] }>();
+    for (const folder of trail.at(-1)?.children ?? tree) items.set(folderKey(folder.id), folder);
+    for (const photo of photos ?? []) items.set(photoKey(photo.id), photo);
+    return items;
+  }, [tree, trail, photos]);
+  const chosen = useMemo(
+    () => (selection.size === 0 ? NOTHING : new Set([...selection].filter((k) => present.has(k)))),
+    [selection, present],
+  );
+
+  /** Tags one tile, or the whole selection when the tile is part of it. */
+  const tag = (key: string) => setTagging(chosen.has(key) ? [...chosen] : [key]);
+
+  const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
+    if (editor || viewIndex >= 0 || event.altKey) return;
+    const key = event.key.toLowerCase();
+    const ctrl = event.ctrlKey || event.metaKey;
+    if (ctrl && key === "a" && photos) {
+      setSelection(new Set(photos.map((photo) => photoKey(photo.id))));
+    } else if (!ctrl && key === "escape" && chosen.size > 0) {
+      setSelection(NOTHING);
+    } else if (!ctrl && key === "t") {
+      const tile = document.activeElement?.closest<HTMLElement>("[data-key]")?.dataset.key;
+      if (chosen.size > 0) setTagging([...chosen]);
+      else if (tile) setTagging([tile]);
+      else return;
+    } else {
+      return;
+    }
+    event.preventDefault();
+  });
+  useEffect(() => {
+    const key = (event: KeyboardEvent) => onKeyDown(event);
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, []);
+
+  const editor = tagging && describeTargets(tagging, folders ?? [], photos ?? []);
+  const folderTags = tagNames(trail.at(-1)?.tagIds ?? []);
+
   return (
     <>
       <div className="app" inert={viewIndex >= 0}>
@@ -109,16 +170,17 @@ export default function App() {
           tree={tree}
           selected={selected}
           busy={busy}
-          onSelect={setSelected}
+          onSelect={openFolder}
           onAdd={addFolder}
           onRescan={(id) => run(() => scan(id))}
           onRemove={removeFolder}
+          onTag={(id) => setTagging([folderKey(id)])}
         />
         <main>
           <header>
             {trail.slice(0, -1).map((folder) => (
               <span className="crumb" key={folder.id}>
-                <button onClick={() => setSelected(folder.id)}>{folder.name}</button>
+                <button onClick={() => openFolder(folder.id)}>{folder.name}</button>
                 <span aria-hidden="true">›</span>
               </span>
             ))}
@@ -129,13 +191,39 @@ export default function App() {
                 {plural(photos.length, "photo")}
               </span>
             )}
+            {folderTags.length > 0 && (
+              <span className="header-tags" title={folderTags.join(", ")}>
+                {folderTags.join(", ")}
+              </span>
+            )}
+            <span className="header-actions">
+              {chosen.size > 0 ? (
+                <>
+                  <span>{chosen.size.toLocaleString()} selected</span>
+                  <button title="Tag the selection (T)" onClick={() => setTagging([...chosen])}>
+                    Edit tags
+                  </button>
+                  <button title="Clear the selection (Esc)" onClick={() => setSelection(NOTHING)}>
+                    Clear
+                  </button>
+                </>
+              ) : (
+                selected !== null && (
+                  <button onClick={() => setTagging([folderKey(selected)])}>Tag this folder</button>
+                )
+              )}
+            </span>
           </header>
           {photos && subfolders.length + photos.length > 0 ? (
             <PhotoGrid
               key={selected ?? "all"}
               folders={subfolders}
               photos={photos}
-              onOpenFolder={setSelected}
+              selection={chosen}
+              tagNames={tagNames}
+              onSelect={setSelection}
+              onTag={tag}
+              onOpenFolder={openFolder}
               onOpenPhoto={setViewing}
               reveal={lastViewed}
             />
@@ -162,6 +250,9 @@ export default function App() {
         <Viewer
           photos={photos}
           index={viewIndex}
+          tags={tagNames(photos[viewIndex].tagIds)}
+          paused={editor !== null}
+          onTag={() => setTagging([photoKey(photos[viewIndex].id)])}
           onShow={setViewing}
           onClose={() => {
             setLastViewed(viewing);
@@ -169,8 +260,36 @@ export default function App() {
           }}
         />
       )}
+      {editor && (
+        <TagEditor
+          {...editor}
+          tags={tags}
+          dark={viewIndex >= 0}
+          onChanged={refresh}
+          onClose={() => setTagging(null)}
+        />
+      )}
     </>
   );
+}
+
+/** Describes what is being tagged, or returns null once all of it is gone. */
+function describeTargets(keys: string[], allFolders: Folder[], allPhotos: Photo[]) {
+  const wanted = toTargets(keys);
+  const photoIds = new Set(wanted.photoIds);
+  const photos = allPhotos.filter((photo) => photoIds.has(photo.id));
+  const folders = allFolders.filter((folder) => wanted.folderIds.includes(folder.id));
+  const items = [...folders, ...photos];
+  if (items.length === 0) return null;
+  const parts = [
+    folders.length && plural(folders.length, "folder"),
+    photos.length && plural(photos.length, "photo"),
+  ];
+  return {
+    title: items.length === 1 ? folderName(items[0].path) : parts.filter(Boolean).join(" and "),
+    targets: { photoIds: photos.map((p) => p.id), folderIds: folders.map((f) => f.id) },
+    current: items.map((item) => item.tagIds),
+  };
 }
 
 interface StatusProps {

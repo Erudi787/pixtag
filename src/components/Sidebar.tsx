@@ -9,9 +9,11 @@ interface Props {
   onAdd: () => void;
   onRescan: (id: number) => void;
   onRemove: (folder: FolderNode) => void;
+  onTag: (id: number) => void;
 }
 
-export function Sidebar({ tree, selected, busy, onSelect, onAdd, onRescan, onRemove }: Props) {
+export function Sidebar(props: Props) {
+  const { tree, selected, busy, onSelect, onAdd, onRescan, onRemove, onTag } = props;
   const [collapsed, setCollapsed] = useState<ReadonlySet<number>>(new Set());
   const total = tree.reduce((sum, node) => sum + node.total, 0);
 
@@ -29,6 +31,10 @@ export function Sidebar({ tree, selected, busy, onSelect, onAdd, onRescan, onRem
           className="folder"
           data-selected={selected === node.id || undefined}
           style={{ paddingLeft: depth * 14 }}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            onTag(node.id);
+          }}
         >
           {node.children.length > 0 ? (
             <button

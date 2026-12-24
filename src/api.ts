@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 
-// These mirror the Rust types in src-tauri/src/library.rs, image_file.rs and scan.rs.
+// These mirror the Rust types in src-tauri/src/library.rs, image_file.rs, scan.rs and tags.rs.
 
 export interface Folder {
   id: number;
@@ -11,6 +11,7 @@ export interface Folder {
   photoCount: number;
   /** Thumbnail of the first photo directly inside. */
   cover: string | null;
+  tagIds: number[];
 }
 
 export interface Photo {
@@ -24,6 +25,20 @@ export interface Photo {
   thumbError: string | null;
   /** Changes when the file's content does. */
   hash: string;
+  tagIds: number[];
+}
+
+export interface Tag {
+  id: number;
+  name: string;
+  /** How many photos and folders in the library have it. */
+  uses: number;
+}
+
+/** What to tag. */
+export interface Targets {
+  photoIds: number[];
+  folderIds: number[];
 }
 
 export interface PhotoDetails {
@@ -46,6 +61,8 @@ export interface ScanProgress {
 
 export interface ScanSummary {
   added: number;
+  /** Known from before, and back after being missing or removed. */
+  returned: number;
   changed: number;
   moved: number;
   missing: number;
@@ -57,6 +74,9 @@ export const api = {
   listFolders: () => invoke<Folder[]>("list_folders"),
   listPhotos: (folderId: number | null) => invoke<Photo[]>("list_photos", { folderId }),
   photoDetails: (id: number) => invoke<PhotoDetails>("photo_details", { id }),
+  listTags: () => invoke<Tag[]>("list_tags"),
+  addTag: (targets: Targets, name: string) => invoke<void>("add_tag", { targets, name }),
+  removeTag: (targets: Targets, tagId: number) => invoke<void>("remove_tag", { targets, tagId }),
   addFolder: (path: string) => invoke<number>("add_folder", { path }),
   removeFolder: (id: number) => invoke<void>("remove_folder", { id }),
   scanFolder: (id: number) => invoke<ScanSummary>("scan_folder", { id }),

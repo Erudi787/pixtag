@@ -9,6 +9,7 @@ export interface FolderNode {
   total: number;
   /** Thumbnail to represent the folder, from a subfolder if need be. */
   cover: string | null;
+  tagIds: number[];
   children: FolderNode[];
 }
 
@@ -35,6 +36,7 @@ export function buildTree(folders: Folder[]): FolderNode[] {
           isRoot: folder.isRoot,
           total: children.reduce((sum, child) => sum + child.total, folder.photoCount),
           cover: folder.cover ?? children.find((child) => child.cover)?.cover ?? null,
+          tagIds: folder.tagIds,
           children,
         };
       })
@@ -59,6 +61,7 @@ export function plural(count: number, noun: string): string {
 export function describeScan(s: ScanSummary): string {
   const parts = [
     s.added && `${s.added.toLocaleString()} added`,
+    s.returned && `${s.returned.toLocaleString()} back again`,
     s.moved && `${s.moved.toLocaleString()} moved or renamed`,
     s.changed && `${s.changed.toLocaleString()} edited`,
     s.missing && `${s.missing.toLocaleString()} no longer there`,

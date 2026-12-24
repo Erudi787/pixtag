@@ -1,0 +1,154 @@
+//! Tags on photos and folders. A folder's tags belong to the folder itself and
+//! do not apply to the photos inside.
+
+use crate::library::{ACTIVE_FOLDERS, Library};
+use anyhow::{Result, bail};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+const MAX_LENGTH: usize = 60;
+
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Tag {
+    pub id: i64,
+    pub name: String,
+    /// How many photos and folders in the library have it.
+    pub uses: i64,
+}
+
+/// What to tag.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Targets {
+    pub photo_ids: Vec<i64>,
+    pub folder_ids: Vec<i64>,
+}
+
+impl Library {
+    pub fn tags(&self) -> Result<Vec<Tag>> {
+        let conn = self.conn();
+        let tags = conn
+            .prepare(&format!(
+                "{ACTIVE_FOLDERS}
+                 SELECT id, name,
+                     (SELECT count(*) FROM photo_tags JOIN photos p ON p.id = photo_id
+                      WHERE tag_id = tags.id AND p.missing = 0)
+                     + (SELECT count(*) FROM folder_tags
+                        WHERE tag_id = tags.id AND folder_id IN (SELECT id FROM active))
+                 FROM tags ORDER BY name COLLATE NATURAL_ORDER"
+            ))?
+            .query_map([], |r| {
+                Ok(Tag {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    uses: r.get(2)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(tags)
+    }
+
+    /// Adds a tag to every target, creating it if needed. A name that differs
+    /// from an existing tag only by case means that tag.
+    pub fn add_tag(&self, targets: &Targets, name: &str) -> Result<()> {
+        let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+        if name.is_empty() {
+            bail!("Type a name for the tag");
+        }
+        if name.chars().count() > MAX_LENGTH {
+            bail!("Tag names can have up to {MAX_LENGTH} characters");
+        }
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let tag_id = match find_tag(&tx, &name)? {
+            Some(id) => id,
+            None => {
+                tx.execute("INSERT INTO tags(name) VALUES (?1)", [&name])?;
+                tx.last_insert_rowid()
+            }
+        };
+        let mut added = 0;
+        for (table, column, source, ids) in tables(targets) {
+            // Selecting the id skips anything that was deleted in the meantime.
+            let mut insert = tx.prepare(&format!(
+                "INSERT INTO {table}({column}, tag_id) SELECT id, ?2 FROM {source} WHERE id = ?1
+                 ON CONFLICT DO NOTHING"
+            ))?;
+            for id in ids {
+                added += insert.execute(params![id, tag_id])?;
+            }
+        }
+        if added == 0 {
+            delete_if_unused(&tx, tag_id)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Takes a tag off every target. A tag nothing uses any more is deleted, so
+    /// typos do not linger in the suggestions.
+    pub fn remove_tag(&self, targets: &Targets, tag_id: i64) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        for (table, column, _, ids) in tables(targets) {
+            let mut delete = tx.prepare(&format!(
+                "DELETE FROM {table} WHERE {column} = ?1 AND tag_id = ?2"
+            ))?;
+            for id in ids {
+                delete.execute(params![id, tag_id])?;
+            }
+        }
+        delete_if_unused(&tx, tag_id)?;
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+fn tables(targets: &Targets) -> [(&str, &str, &str, &[i64]); 2] {
+    [
+        ("photo_tags", "photo_id", "photos", &targets.photo_ids),
+        ("folder_tags", "folder_id", "folders", &targets.folder_ids),
+    ]
+}
+
+/// SQLite only ignores the case of unaccented letters, so compare here.
+fn find_tag(conn: &Connection, name: &str) -> Result<Option<i64>> {
+    let wanted = name.to_lowercase();
+    let exact = conn
+        .query_row("SELECT id FROM tags WHERE name = ?1", [name], |r| r.get(0))
+        .optional()?;
+    if exact.is_some() || name.is_ascii() {
+        return Ok(exact);
+    }
+    let mut all = conn.prepare("SELECT id, name FROM tags")?;
+    let mut rows = all.query([])?;
+    while let Some(row) = rows.next()? {
+        if row.get::<_, String>(1)?.to_lowercase() == wanted {
+            return Ok(Some(row.get(0)?));
+        }
+    }
+    Ok(None)
+}
+
+fn delete_if_unused(conn: &Connection, tag_id: i64) -> Result<()> {
+    conn.execute(
+        "DELETE FROM tags WHERE id = ?1
+             AND NOT EXISTS (SELECT 1 FROM photo_tags WHERE tag_id = ?1)
+             AND NOT EXISTS (SELECT 1 FROM folder_tags WHERE tag_id = ?1)",
+        [tag_id],
+    )?;
+    Ok(())
+}
+
+/// Tag ids by photo or folder id.
+pub fn tag_ids(conn: &Connection, table: &str, column: &str) -> Result<HashMap<i64, Vec<i64>>> {
+    let mut ids: HashMap<i64, Vec<i64>> = HashMap::new();
+    let mut statement = conn.prepare(&format!("SELECT {column}, tag_id FROM {table}"))?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        ids.entry(row.get(0)?).or_default().push(row.get(1)?);
+    }
+    Ok(ids)
+}

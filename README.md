@@ -2,14 +2,14 @@
 
 A desktop photo viewer for tagging, filtering and batch-renaming local photos. Built with Tauri 2 (Rust), React and TypeScript.
 
-> **Status: early development.** You can add folders, browse their photos and view them full size. Tags and batch rename are not built yet. `pixtag` is a working title.
+> **Status: early development.** You can add folders, browse their photos, view them full size and tag them. Filtering by tag and batch rename are not built yet. `pixtag` is a working title.
 
 ## Roadmap
 
 - [x] **1. Setup:** Tauri + React + TypeScript project that builds and launches
 - [x] **2. Scan and grid:** add a folder, index it in SQLite, show a cached thumbnail grid
 - [x] **3. Viewer:** full-size view, keyboard navigation, zoom and pan, EXIF panel
-- [ ] **4. Tags:** tag photos and folders, with autocomplete and bulk tagging
+- [x] **4. Tags:** tag photos and folders, with autocomplete and bulk tagging
 - [ ] **5. Filter and sort:** combine tags with AND/OR, folder tree with match counts, sort by date or name
 - [ ] **6. Batch rename:** replace, prefix, suffix or insert, with number or letter counters, live preview, conflict checks and undo
 - [ ] **7. Polish:** folder watching, missing-file handling, configurable data location
@@ -17,9 +17,21 @@ A desktop photo viewer for tagging, filtering and batch-renaming local photos. B
 ## Design
 
 - Photos stay where they are on disk. Tags live in a local SQLite database, not in the image files.
-- Photos are matched by a quick content hash, so tags will survive when a file is moved or renamed and its folder is scanned again.
+- Photos are matched by a quick content hash, so tags survive when a file is moved or renamed and its folder is scanned again. Tags on a renamed folder follow its photos.
 - Scanning only reads your photo files. OneDrive photos that are not on this computer are skipped, not downloaded.
 - Everything runs locally, with no account or cloud service.
+
+## Tagging
+
+Right-click a photo or folder to tag it. To tag several at once, tick their circles, or use Ctrl+click and Shift+click, then press `T`. A folder's tags belong to the folder itself, not to the photos inside.
+
+Removing a folder from pixtag keeps its tags in the database, so they return if you add it again.
+
+| Key in the grid | Action |
+|---|---|
+| `T` | Tag the selection, or the focused photo or folder |
+| Ctrl+A | Select all photos shown |
+| Esc | Clear the selection |
 
 ## Viewer shortcuts
 
@@ -30,6 +42,7 @@ A desktop photo viewer for tagging, filtering and batch-renaming local photos. B
 | Mouse wheel, `+` / `-` | Zoom |
 | Double-click | Switch between fit and actual size |
 | `0` / `1` | Fit to window / actual size |
+| `T` | Tags |
 | `I` | Photo info |
 | `F` or F11 | Full screen |
 | Esc | Leave full screen, then close |

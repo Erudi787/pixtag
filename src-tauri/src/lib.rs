@@ -4,12 +4,14 @@ mod image_file;
 mod library;
 mod natural;
 mod scan;
+mod tags;
 
 use library::{Folder, Library, Photo, PhotoDetails};
 use scan::{Progress, Summary};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use tags::{Tag, Targets};
 use tauri::http::{Request, Response, StatusCode, header};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindowBuilder};
 
@@ -50,6 +52,29 @@ async fn list_photos(
 #[tauri::command]
 async fn photo_details(state: State<'_, LibraryState>, id: i64) -> CommandResult<PhotoDetails> {
     run_on_library(state, move |library| library.photo_details(id)).await
+}
+
+#[tauri::command]
+async fn list_tags(state: State<'_, LibraryState>) -> CommandResult<Vec<Tag>> {
+    run_on_library(state, |library| library.tags()).await
+}
+
+#[tauri::command]
+async fn add_tag(
+    state: State<'_, LibraryState>,
+    targets: Targets,
+    name: String,
+) -> CommandResult<()> {
+    run_on_library(state, move |library| library.add_tag(&targets, &name)).await
+}
+
+#[tauri::command]
+async fn remove_tag(
+    state: State<'_, LibraryState>,
+    targets: Targets,
+    tag_id: i64,
+) -> CommandResult<()> {
+    run_on_library(state, move |library| library.remove_tag(&targets, tag_id)).await
 }
 
 #[tauri::command]
@@ -137,6 +162,9 @@ pub fn run() {
             list_folders,
             list_photos,
             photo_details,
+            list_tags,
+            add_tag,
+            remove_tag,
             add_folder,
             remove_folder,
             scan_folder

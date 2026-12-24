@@ -4,7 +4,10 @@ use std::path::Path;
 
 /// Applied in order; SQLite's `user_version` holds how many have run. Never
 /// edit a released migration: add a new one, with a matching `.down.sql`.
-const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_library.up.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/0001_library.up.sql"),
+    include_str!("../migrations/0002_tags.up.sql"),
+];
 
 pub fn open(path: &Path) -> Result<Connection> {
     let mut conn =
@@ -38,14 +41,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn migration_reverts_and_reapplies() {
+    fn migrations_revert_and_reapply() {
         let dir = tempfile::tempdir().unwrap();
         let mut conn = open(&dir.path().join("t.db")).unwrap();
-        conn.execute_batch(include_str!("../migrations/0001_library.down.sql"))
-            .unwrap();
+        let version = |conn: &Connection| -> i64 {
+            conn.query_row("PRAGMA user_version", [], |r| r.get(0))
+                .unwrap()
+        };
+        // Newest first, one for every migration.
+        let down = [
+            include_str!("../migrations/0002_tags.down.sql"),
+            include_str!("../migrations/0001_library.down.sql"),
+        ];
+        assert_eq!(down.len(), MIGRATIONS.len());
+        for (step, sql) in down.iter().enumerate() {
+            assert_eq!(version(&conn), (down.len() - step) as i64);
+            conn.execute_batch(sql).unwrap();
+        }
+        assert_eq!(version(&conn), 0);
         let tables: i64 = conn
             .query_row(
-                "SELECT count(*) FROM sqlite_master WHERE name IN ('photos', 'folders')",
+                "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
                 [],
                 |r| r.get(0),
             )

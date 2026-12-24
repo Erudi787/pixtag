@@ -26,11 +26,16 @@ interface View {
 interface Props {
   photos: Photo[];
   index: number;
+  /** Names of the photo's tags. */
+  tags: string[];
+  /** Leaves the keyboard to a dialog in front. */
+  paused: boolean;
+  onTag: () => void;
   onShow: (photo: Photo) => void;
   onClose: () => void;
 }
 
-export function Viewer({ photos, index, onShow, onClose }: Props) {
+export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: Props) {
   const photo = photos[index];
   const root = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
@@ -131,7 +136,7 @@ export function Viewer({ photos, index, onShow, onClose }: Props) {
   };
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (paused || event.ctrlKey || event.metaKey || event.altKey) return;
     const actions: Record<string, () => void> = {
       ArrowLeft: () => show(index - 1),
       ArrowRight: () => show(index + 1),
@@ -143,6 +148,7 @@ export function Viewer({ photos, index, onShow, onClose }: Props) {
       "0": () => setView(null),
       "1": () => zoom(() => actual),
       i: () => setInfo(!info),
+      t: onTag,
       f: () => !event.repeat && setFullscreen(!fullscreen),
       F11: () => !event.repeat && setFullscreen(!fullscreen),
       Escape: () => (fullscreen ? setFullscreen(false) : onClose()),
@@ -224,6 +230,9 @@ export function Viewer({ photos, index, onShow, onClose }: Props) {
             +
           </button>
         </span>
+        <button title={tags.join(", ") || "Add tags (T)"} onClick={onTag}>
+          Tags{tags.length > 0 && ` (${tags.length})`}
+        </button>
         <button aria-pressed={info} title="Photo info (I)" onClick={() => setInfo(!info)}>
           Info
         </button>
@@ -262,7 +271,7 @@ export function Viewer({ photos, index, onShow, onClose }: Props) {
             <Step label="Next photo" side="right" onClick={() => show(index + 1)} />
           )}
         </div>
-        {info && <InfoPanel photo={photo} size={size} />}
+        {info && <InfoPanel photo={photo} size={size} tags={tags} />}
       </div>
     </div>
   );

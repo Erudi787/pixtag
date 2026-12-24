@@ -41,6 +41,8 @@ pub struct Progress {
 #[serde(rename_all = "camelCase")]
 pub struct Summary {
     pub added: usize,
+    /// Known from before, and back after being missing or removed.
+    pub returned: usize,
     pub changed: usize,
     pub moved: usize,
     pub missing: usize,
@@ -241,12 +243,24 @@ fn match_files(
     // that swapped names keep their own tags.
     let mut assigned: Vec<Option<&Known>> = read
         .iter()
-        .map(|(found, content)| {
-            at_path(found)
-                .filter(|k| k.hash == content.hash)
-                .or_else(|| displaced.get_mut(content.hash.as_str())?.pop())
-        })
+        .map(|(found, content)| at_path(found).filter(|k| k.hash == content.hash))
         .collect();
+    // Among identical copies, pair up those whose names match before the rest.
+    for same_name in [true, false] {
+        for (slot, (found, content)) in assigned.iter_mut().zip(&read) {
+            if slot.is_none()
+                && let Some(copies) = displaced.get_mut(content.hash.as_str())
+                && let Some((alike, i)) = copies
+                    .iter()
+                    .enumerate()
+                    .map(|(i, k)| (shared_ending(Path::new(&k.path), &found.path), i))
+                    .max()
+                && (alike > 0 || !same_name)
+            {
+                *slot = Some(copies.remove(i));
+            }
+        }
+    }
     let mut claimed: HashSet<i64> = assigned.iter().flatten().map(|k| k.id).collect();
     for (slot, (found, _)) in assigned.iter_mut().zip(&read) {
         if slot.is_none() {
@@ -284,6 +298,7 @@ fn match_files(
         let photo = at_path(found).context("Photo vanished from the index")?;
         let path = to_text(&found.path)?;
         // Back after being missing, or only the letter case changed.
+        summary.returned += usize::from(photo.missing);
         if photo.missing || photo.path != path {
             tx.execute(
                 "UPDATE photos SET folder_id = ?2, path = ?3, name = ?4, missing = 0 WHERE id = ?1",
@@ -292,6 +307,7 @@ fn match_files(
         }
     }
 
+    let mut moves = Vec::new();
     for ((found, content), photo) in read.iter().zip(&assigned) {
         let folder = folder_id(&tx, &found.path)?;
         let path = to_text(&found.path)?;
@@ -326,6 +342,7 @@ fn match_files(
         )?;
         if path_key(Path::new(&photo.path)) != path_key(&found.path) {
             summary.moved += 1;
+            moves.push((PathBuf::from(&photo.path), found.path.clone()));
         }
         if photo.hash != content.hash {
             summary.changed += 1;
@@ -342,10 +359,73 @@ fn match_files(
         }
     }
 
+    move_folder_tags(&tx, &known, &moves)?;
     summary.missing = mark_missing(&tx, root_id, &walk.seen, &walk.unreadable)?;
     tx.commit()?;
     drop(conn);
     library.delete_unused_thumbs(&old_thumbs)
+}
+
+/// How many names two paths have in common, counting from the file name up.
+fn shared_ending(a: &Path, b: &Path) -> usize {
+    a.iter()
+        .rev()
+        .zip(b.iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count()
+}
+
+/// Works out which folders were renamed or moved from where their photos went,
+/// and moves the folders' tags along. Folders that already had photos keep just
+/// their own tags, as photos were only added to them.
+fn move_folder_tags(tx: &Transaction, known: &[Known], moves: &[(PathBuf, PathBuf)]) -> Result<()> {
+    if moves.is_empty() {
+        return Ok(());
+    }
+    let existing: HashSet<&Path> = known
+        .iter()
+        .filter(|photo| !photo.missing)
+        .flat_map(|photo| Path::new(&photo.path).ancestors().skip(1))
+        .collect();
+    let mut destinations: HashMap<&Path, HashSet<&Path>> = HashMap::new();
+    for (from, to) in moves {
+        let (mut from, mut to) = (from.parent(), to.parent());
+        while let (Some(old), Some(new)) = (from, to)
+            && old != new
+        {
+            destinations.entry(old).or_default().insert(new);
+            // With the same name, the change was in a folder further up.
+            if old.file_name() != new.file_name() {
+                break;
+            }
+            (from, to) = (old.parent(), new.parent());
+        }
+    }
+    for (old, new) in destinations {
+        // If the photos were spread out, no folder is the obvious successor.
+        let (1, Some(new)) = (new.len(), new.iter().next()) else {
+            continue;
+        };
+        if existing.contains(new) || !is_gone(old) {
+            continue;
+        }
+        let paths = [to_text(old)?, to_text(new)?];
+        tx.execute(
+            "INSERT INTO folder_tags(folder_id, tag_id)
+             SELECT n.id, t.tag_id FROM folder_tags t
+             JOIN folders o ON o.id = t.folder_id JOIN folders n
+             WHERE o.path = ?1 AND n.path = ?2
+             ON CONFLICT DO NOTHING",
+            paths.clone(),
+        )?;
+        tx.execute(
+            "DELETE FROM folder_tags
+             WHERE folder_id = (SELECT id FROM folders WHERE path = ?1)
+                 AND EXISTS (SELECT 1 FROM folders WHERE path = ?2)",
+            paths,
+        )?;
+    }
+    Ok(())
 }
 
 /// Missing photos come first, so a present one at the same path wins lookups.
