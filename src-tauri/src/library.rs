@@ -1,0 +1,238 @@
+//! The photo library: folders the user added, and the queries the UI needs.
+
+use crate::db;
+use anyhow::{Context, Result, bail};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Serialize;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, TryLockError};
+
+/// Ids of folder `?1` and everything below it.
+pub const SUBTREE: &str = "WITH RECURSIVE sub(id) AS (
+    SELECT ?1 UNION ALL SELECT f.id FROM folders f JOIN sub ON f.parent_id = sub.id)";
+
+/// When a photo was taken, or last modified if it does not say.
+const DATE: &str = "coalesce(taken_at, strftime('%Y-%m-%dT%H:%M:%S',
+    modified_ms / 1000, 'unixepoch', 'localtime'))";
+
+/// The order photos are shown in: newest first.
+pub fn display_order() -> String {
+    format!("ORDER BY {DATE} DESC, name COLLATE NOCASE, id")
+}
+
+pub struct Library {
+    conn: Mutex<Connection>,
+    /// Held for a whole scan or removal, so those never overlap. `conn` is only
+    /// held briefly, which keeps the UI responsive meanwhile.
+    busy: Mutex<()>,
+    pub data_dir: PathBuf,
+    pub thumbs_dir: PathBuf,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Folder {
+    pub id: i64,
+    pub parent_id: Option<i64>,
+    pub path: String,
+    pub is_root: bool,
+    /// Photos directly inside, not counting subfolders.
+    pub photo_count: i64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Photo {
+    pub id: i64,
+    pub name: String,
+    pub path: String,
+    pub width: Option<i64>,
+    pub height: Option<i64>,
+    /// When it was taken, or last modified if the photo does not say.
+    pub date: String,
+    pub thumb: Option<PathBuf>,
+    pub thumb_error: Option<String>,
+}
+
+impl Library {
+    pub fn open(data_dir: &Path) -> Result<Self> {
+        let thumbs_dir = data_dir.join("thumbs");
+        fs::create_dir_all(&thumbs_dir)
+            .with_context(|| format!("Could not use data folder {}", data_dir.display()))?;
+        Ok(Self {
+            conn: Mutex::new(db::open(&data_dir.join("library.db"))?),
+            busy: Mutex::new(()),
+            data_dir: data_dir.to_path_buf(),
+            thumbs_dir,
+        })
+    }
+
+    pub fn conn(&self) -> MutexGuard<'_, Connection> {
+        self.conn.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn begin_exclusive(&self) -> Result<MutexGuard<'_, ()>> {
+        match self.busy.try_lock() {
+            Ok(guard) => Ok(guard),
+            Err(TryLockError::Poisoned(e)) => Ok(e.into_inner()),
+            Err(TryLockError::WouldBlock) => bail!("Wait for the current scan to finish"),
+        }
+    }
+
+    pub fn add_root(&self, path: &Path) -> Result<i64> {
+        let _busy = self.begin_exclusive()?;
+        if !path.is_absolute() || !path.is_dir() {
+            bail!("{} is not a folder", path.display());
+        }
+        // Rebuilding from components drops trailing and doubled separators.
+        let path: PathBuf = path.components().collect();
+        let text = to_text(&path)?;
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+
+        let roots = roots(&tx)?;
+        if let Some((_, root)) = roots.iter().find(|(_, root)| is_within(&path, root)) {
+            bail!("Already in your library, through {}", root.display());
+        }
+        tx.execute("INSERT INTO folders(path, is_root) VALUES (?1, 1)", [&text])?;
+        let id = tx.last_insert_rowid();
+        // Roots inside the new one become ordinary subfolders of it.
+        for (_, nested) in roots.iter().filter(|(_, root)| is_within(root, &path)) {
+            ensure_folder(&tx, nested, &path, id)?;
+        }
+        tx.commit()?;
+        Ok(id)
+    }
+
+    /// Forgets a folder and its photos. Never touches the photo files.
+    pub fn remove_root(&self, id: i64) -> Result<()> {
+        let _busy = self.begin_exclusive()?;
+        let conn = self.conn();
+        let thumbs: Vec<String> = conn
+            .prepare(&format!(
+                "{SUBTREE} SELECT thumb FROM photos
+                 WHERE thumb IS NOT NULL AND folder_id IN (SELECT id FROM sub)"
+            ))?
+            .query_map([id], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        if conn.execute("DELETE FROM folders WHERE id = ?1 AND is_root = 1", [id])? == 0 {
+            bail!("That folder is not in your library");
+        }
+        drop(conn);
+        self.delete_thumbs(&thumbs);
+        Ok(())
+    }
+
+    /// Best effort: a leftover thumbnail only wastes a few kilobytes.
+    pub fn delete_thumbs(&self, names: &[String]) {
+        for name in names {
+            let _ = fs::remove_file(self.thumbs_dir.join(name));
+        }
+    }
+
+    pub fn folders(&self) -> Result<Vec<Folder>> {
+        let conn = self.conn();
+        let folders = conn
+            .prepare(
+                "SELECT f.id, f.parent_id, f.path, f.is_root, count(p.id)
+                 FROM folders f LEFT JOIN photos p ON p.folder_id = f.id AND p.missing = 0
+                 GROUP BY f.id ORDER BY f.path COLLATE NOCASE",
+            )?
+            .query_map([], |r| {
+                Ok(Folder {
+                    id: r.get(0)?,
+                    parent_id: r.get(1)?,
+                    path: r.get(2)?,
+                    is_root: r.get(3)?,
+                    photo_count: r.get(4)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(folders)
+    }
+
+    /// Newest first. `folder_id` includes its subfolders; `None` means all.
+    pub fn photos(&self, folder_id: Option<i64>) -> Result<Vec<Photo>> {
+        let conn = self.conn();
+        let photos = conn
+            .prepare(&format!(
+                "{SUBTREE} SELECT id, name, path, width, height, {DATE}, thumb, thumb_error
+                 FROM photos
+                 WHERE missing = 0 AND (?1 IS NULL OR folder_id IN (SELECT id FROM sub))
+                 {}",
+                display_order()
+            ))?
+            .query_map([folder_id], |r| {
+                Ok(Photo {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    path: r.get(2)?,
+                    width: r.get(3)?,
+                    height: r.get(4)?,
+                    date: r.get::<_, Option<String>>(5)?.unwrap_or_default(),
+                    thumb: r
+                        .get::<_, Option<String>>(6)?
+                        .map(|name| self.thumbs_dir.join(name)),
+                    thumb_error: r.get(7)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(photos)
+    }
+}
+
+fn roots(conn: &Connection) -> Result<Vec<(i64, PathBuf)>> {
+    let roots = conn
+        .prepare("SELECT id, path FROM folders WHERE is_root = 1")?
+        .query_map([], |r| {
+            Ok((r.get(0)?, PathBuf::from(r.get::<_, String>(1)?)))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(roots)
+}
+
+/// Returns the id of `path`, creating it and any folders between it and `root`.
+pub fn ensure_folder(conn: &Connection, path: &Path, root: &Path, root_id: i64) -> Result<i64> {
+    if path_key(path) == path_key(root) {
+        return Ok(root_id);
+    }
+    let parent = path
+        .parent()
+        .context("Folder is outside its library root")?;
+    let parent_id = ensure_folder(conn, parent, root, root_id)?;
+    let text = to_text(path)?;
+    let existing: Option<i64> = conn
+        .query_row("SELECT id FROM folders WHERE path = ?1", [&text], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    if let Some(id) = existing {
+        conn.execute(
+            "UPDATE folders SET path = ?2, parent_id = ?3, is_root = 0 WHERE id = ?1",
+            params![id, text, parent_id],
+        )?;
+        return Ok(id);
+    }
+    conn.execute(
+        "INSERT INTO folders(path, parent_id) VALUES (?1, ?2)",
+        params![text, parent_id],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+pub fn to_text(path: &Path) -> Result<String> {
+    Ok(path
+        .to_str()
+        .with_context(|| format!("Unsupported characters in {}", path.display()))?
+        .to_string())
+}
+
+/// Windows paths ignore case, so compare them that way.
+pub fn path_key(path: &Path) -> String {
+    path.to_string_lossy().to_lowercase()
+}
+
+pub fn is_within(path: &Path, ancestor: &Path) -> bool {
+    Path::new(&path_key(path)).starts_with(path_key(ancestor))
+}

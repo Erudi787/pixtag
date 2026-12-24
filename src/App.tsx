@@ -1,51 +1,163 @@
-import { useState } from "react";
-import reactLogo from "./assets/react.svg";
-import { invoke } from "@tauri-apps/api/core";
-import "./App.css";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { confirm, open } from "@tauri-apps/plugin-dialog";
+import { api, type Folder, type Photo, type ScanProgress } from "./api";
+import { PhotoGrid } from "./components/PhotoGrid";
+import { Sidebar } from "./components/Sidebar";
+import { buildTree, describeScan, folderName, plural, type FolderNode } from "./folders";
 
-function App() {
-  const [greetMsg, setGreetMsg] = useState("");
-  const [name, setName] = useState("");
+const REFRESH_MS = 1000;
 
-  async function greet() {
-    // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-    setGreetMsg(await invoke("greet", { name }));
+export default function App() {
+  const [folders, setFolders] = useState<Folder[] | null>(null);
+  const [photos, setPhotos] = useState<Photo[]>([]);
+  const [selected, setSelected] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<ScanProgress | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  // Bumped whenever the library changed, to load it again.
+  const [version, setVersion] = useState(0);
+  const refresh = useCallback(() => setVersion((v) => v + 1), []);
+
+  useEffect(() => {
+    let stale = false;
+    Promise.all([api.listFolders(), api.listPhotos(selected)])
+      .then(([folders, photos]) => {
+        if (stale) return;
+        setFolders(folders);
+        setPhotos(photos);
+      })
+      .catch((e) => !stale && setError(String(e)));
+    return () => {
+      stale = true;
+    };
+  }, [selected, version]);
+
+  const lastRefresh = useRef(0);
+  useEffect(() => {
+    const stop = listen<ScanProgress>("scan-progress", ({ payload }) => {
+      setProgress(payload);
+      // Let photos appear while the scan runs, without reloading constantly.
+      if (payload.stage === "thumbnails" && Date.now() - lastRefresh.current > REFRESH_MS) {
+        lastRefresh.current = Date.now();
+        refresh();
+      }
+    });
+    return () => void stop.then((unlisten) => unlisten());
+  }, [refresh]);
+
+  /** Runs one library change at a time, reporting failures in the status bar. */
+  async function run(work: () => Promise<string | null>) {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      setNotice(await work());
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+      setProgress(null);
+      refresh();
+    }
   }
 
+  const scan = async (id: number) => describeScan(await api.scanFolder(id));
+
+  const addFolder = () =>
+    run(async () => {
+      const path = await open({ directory: true, title: "Add a folder of photos" });
+      if (!path) return null;
+      const id = await api.addFolder(path);
+      setSelected(id);
+      return scan(id);
+    });
+
+  const removeFolder = (folder: FolderNode) =>
+    run(async () => {
+      const agreed = await confirm(
+        `Remove "${folder.name}" from pixtag?\n\nYour photo files stay where they are.`,
+        { title: "Remove folder", kind: "warning", okLabel: "Remove" },
+      );
+      if (!agreed) return null;
+      await api.removeFolder(folder.id);
+      setSelected(null);
+      return `Removed ${folder.name}. Its photo files were not touched.`;
+    });
+
+  const tree = useMemo(() => buildTree(folders ?? []), [folders]);
+  const current = folders?.find((folder) => folder.id === selected);
+
   return (
-    <main className="container">
-      <h1>Welcome to Tauri + React</h1>
-
-      <div className="row">
-        <a href="https://vite.dev" target="_blank">
-          <img src="/vite.svg" className="logo vite" alt="Vite logo" />
-        </a>
-        <a href="https://tauri.app" target="_blank">
-          <img src="/tauri.svg" className="logo tauri" alt="Tauri logo" />
-        </a>
-        <a href="https://react.dev" target="_blank">
-          <img src={reactLogo} className="logo react" alt="React logo" />
-        </a>
-      </div>
-      <p>Click on the Tauri, Vite, and React logos to learn more.</p>
-
-      <form
-        className="row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          greet();
-        }}
-      >
-        <input
-          id="greet-input"
-          onChange={(e) => setName(e.currentTarget.value)}
-          placeholder="Enter a name..."
-        />
-        <button type="submit">Greet</button>
-      </form>
-      <p>{greetMsg}</p>
-    </main>
+    <div className="app">
+      <Sidebar
+        tree={tree}
+        selected={selected}
+        busy={busy}
+        onSelect={setSelected}
+        onAdd={addFolder}
+        onRescan={(id) => run(() => scan(id))}
+        onRemove={removeFolder}
+      />
+      <main>
+        <header>
+          <h1>{current ? folderName(current.path) : "All photos"}</h1>
+          <span>{plural(photos.length, "photo")}</span>
+        </header>
+        {photos.length > 0 ? (
+          <PhotoGrid key={selected ?? "all"} photos={photos} />
+        ) : (
+          folders && (
+            <div className="empty">
+              {folders.length === 0 ? (
+                <>
+                  <p>Add a folder to see its photos here. Nothing is moved or copied.</p>
+                  <button className="primary" disabled={busy} onClick={addFolder}>
+                    Add folder
+                  </button>
+                </>
+              ) : (
+                !busy && <p>No JPG, PNG, WebP, GIF or BMP photos in here.</p>
+              )}
+            </div>
+          )
+        )}
+        <Status busy={busy} progress={progress} notice={notice} error={error} />
+      </main>
+    </div>
   );
 }
 
-export default App;
+interface StatusProps {
+  busy: boolean;
+  progress: ScanProgress | null;
+  notice: string | null;
+  error: string | null;
+}
+
+function Status({ busy, progress, notice, error }: StatusProps) {
+  if (error) {
+    return (
+      <footer className="status error" role="alert">
+        {error}
+      </footer>
+    );
+  }
+  if (busy && progress) {
+    const label = progress.stage === "reading" ? "Reading files" : "Making thumbnails";
+    return (
+      <footer className="status">
+        <span>
+          {label}: {progress.done.toLocaleString()} of {progress.total.toLocaleString()}
+        </span>
+        <progress value={progress.done} max={progress.total} aria-label={label} />
+      </footer>
+    );
+  }
+  return notice ? (
+    <footer className="status" role="status">
+      {notice}
+    </footer>
+  ) : null;
+}

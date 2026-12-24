@@ -1,0 +1,383 @@
+use super::*;
+use image::{Rgb, RgbImage, Rgba, RgbaImage};
+use std::time::{Duration, SystemTime};
+use tempfile::TempDir;
+
+struct Fixture {
+    _dir: TempDir,
+    root: PathBuf,
+    library: Library,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Photos");
+        fs::create_dir(&root).unwrap();
+        let library = Library::open(&dir.path().join("data")).unwrap();
+        Self {
+            _dir: dir,
+            root,
+            library,
+        }
+    }
+
+    /// Adds the root and scans it.
+    fn start(&self) -> (i64, Summary) {
+        let id = self.library.add_root(&self.root).unwrap();
+        (id, self.scan(id))
+    }
+
+    fn scan(&self, id: i64) -> Summary {
+        scan(&self.library, id, &|_| {}).unwrap()
+    }
+
+    fn photo(&self, name: &str, shade: u8) -> PathBuf {
+        let path = self.root.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        RgbImage::from_pixel(640, 400, Rgb([shade, 90, 40]))
+            .save(&path)
+            .unwrap();
+        path
+    }
+
+    fn id_of(&self, name: &str) -> i64 {
+        let photos = self.library.photos(None).unwrap();
+        let mut found = photos.iter().filter(|p| p.name == name);
+        let id = found.next().unwrap_or_else(|| panic!("no {name}")).id;
+        assert!(found.next().is_none(), "duplicate {name}");
+        id
+    }
+
+    fn names(&self) -> Vec<String> {
+        let mut names: Vec<_> = self
+            .library
+            .photos(None)
+            .unwrap()
+            .into_iter()
+            .map(|p| p.name)
+            .collect();
+        names.sort();
+        names
+    }
+}
+
+/// Edits made within one clock tick could otherwise share a modified time.
+fn touch(path: &Path, seconds: u64) {
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000 + seconds))
+        .unwrap();
+}
+
+/// A JPEG with EXIF: rotated 90 degrees, taken 2024-05-06 07:08:09.
+fn write_exif_jpeg(path: &Path) {
+    use exif::{Field, In, Tag, Value, experimental::Writer};
+    let fields = [
+        Field {
+            tag: Tag::Orientation,
+            ifd_num: In::PRIMARY,
+            value: Value::Short(vec![6]),
+        },
+        Field {
+            tag: Tag::DateTimeOriginal,
+            ifd_num: In::PRIMARY,
+            value: Value::Ascii(vec![b"2024:05:06 07:08:09".to_vec()]),
+        },
+    ];
+    let mut writer = Writer::new();
+    fields.iter().for_each(|f| writer.push_field(f));
+    let mut tiff = std::io::Cursor::new(Vec::new());
+    writer.write(&mut tiff, false).unwrap();
+    let mut segment = b"Exif\0\0".to_vec();
+    segment.extend(tiff.into_inner());
+
+    let mut jpeg = std::io::Cursor::new(Vec::new());
+    RgbImage::from_pixel(640, 400, Rgb([1, 2, 3]))
+        .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+        .unwrap();
+    let jpeg = jpeg.into_inner();
+    let mut out = jpeg[..2].to_vec();
+    out.extend([0xFF, 0xE1]);
+    out.extend(((segment.len() + 2) as u16).to_be_bytes());
+    out.extend(segment);
+    out.extend(&jpeg[2..]);
+    fs::write(path, out).unwrap();
+}
+
+#[test]
+fn indexes_photos_and_skips_the_rest() {
+    let f = Fixture::new();
+    f.photo("a.jpg", 1);
+    f.photo("Trip/b.PNG", 2);
+    f.photo(".hidden/c.jpg", 3);
+    fs::write(f.root.join("notes.txt"), "hi").unwrap();
+
+    let (id, summary) = f.start();
+    assert_eq!(summary.added, 2);
+    assert_eq!(f.names(), ["a.jpg", "b.PNG"]);
+    let photo = &f.library.photos(None).unwrap()[0];
+    assert_eq!((photo.width, photo.height), (Some(640), Some(400)));
+    let thumb = image::open(photo.thumb.as_ref().unwrap()).unwrap();
+    assert_eq!((thumb.width(), thumb.height()), (320, 200));
+
+    let folders = f.library.folders().unwrap();
+    assert_eq!(folders.len(), 2);
+    assert_eq!(folders[1].parent_id, Some(id));
+    assert_eq!(f.library.photos(Some(folders[1].id)).unwrap().len(), 1);
+    assert_eq!(f.library.photos(Some(id)).unwrap().len(), 2);
+
+    assert_eq!(f.scan(id), Summary::default(), "a rescan finds nothing new");
+}
+
+#[test]
+fn reads_exif_date_and_orientation() {
+    let f = Fixture::new();
+    write_exif_jpeg(&f.root.join("phone.jpg"));
+    f.start();
+    let photo = &f.library.photos(None).unwrap()[0];
+    assert_eq!(photo.date, "2024-05-06T07:08:09");
+    assert_eq!((photo.width, photo.height), (Some(400), Some(640)));
+    let thumb = image::open(photo.thumb.as_ref().unwrap()).unwrap();
+    assert_eq!((thumb.width(), thumb.height()), (200, 320));
+}
+
+#[test]
+fn keeps_transparency_and_small_sizes() {
+    let f = Fixture::new();
+    RgbaImage::from_pixel(50, 40, Rgba([9, 9, 9, 100]))
+        .save(f.root.join("icon.png"))
+        .unwrap();
+    f.start();
+    let photo = &f.library.photos(None).unwrap()[0];
+    let thumb = image::open(photo.thumb.as_ref().unwrap()).unwrap();
+    assert_eq!((thumb.width(), thumb.height()), (50, 40));
+    assert_eq!(thumb.to_rgba8().get_pixel(0, 0).0[3], 100);
+}
+
+#[test]
+fn moved_and_renamed_photos_keep_their_identity() {
+    let f = Fixture::new();
+    let a = f.photo("a.jpg", 1);
+    let b = f.photo("b.jpg", 2);
+    let (root, _) = f.start();
+    let (id_a, id_b) = (f.id_of("a.jpg"), f.id_of("b.jpg"));
+
+    fs::create_dir(f.root.join("Sub")).unwrap();
+    fs::rename(&a, f.root.join("Sub/renamed.jpg")).unwrap();
+    fs::rename(&b, f.root.join("B.JPG")).unwrap();
+    let summary = f.scan(root);
+    assert_eq!((summary.moved, summary.added, summary.missing), (1, 0, 0));
+    assert_eq!(f.id_of("renamed.jpg"), id_a);
+    assert_eq!(f.id_of("B.JPG"), id_b);
+}
+
+#[test]
+fn photos_that_swap_names_keep_their_identity() {
+    let f = Fixture::new();
+    let a = f.photo("a.jpg", 1);
+    let b = f.photo("b.jpg", 200);
+    touch(&a, 1);
+    touch(&b, 2);
+    let (root, _) = f.start();
+    let (id_a, id_b) = (f.id_of("a.jpg"), f.id_of("b.jpg"));
+
+    let temp = f.root.join("temp");
+    fs::rename(&a, &temp).unwrap();
+    fs::rename(&b, &a).unwrap();
+    fs::rename(&temp, &b).unwrap();
+    let summary = f.scan(root);
+    assert_eq!((summary.moved, summary.added), (2, 0));
+    assert_eq!((f.id_of("b.jpg"), f.id_of("a.jpg")), (id_a, id_b));
+}
+
+#[test]
+fn editing_in_place_keeps_identity_and_refreshes_the_thumbnail() {
+    let f = Fixture::new();
+    let a = f.photo("a.jpg", 1);
+    touch(&a, 1);
+    let (root, _) = f.start();
+    let before = f.library.photos(None).unwrap().remove(0);
+    f.photo("a.jpg", 250);
+    touch(&a, 2);
+    let summary = f.scan(root);
+    assert_eq!((summary.changed, summary.added), (1, 0));
+    let after = f.library.photos(None).unwrap().remove(0);
+    assert_eq!(before.id, after.id);
+    assert_ne!(before.thumb, after.thumb);
+    assert!(!before.thumb.unwrap().exists());
+    assert!(after.thumb.unwrap().exists());
+}
+
+#[test]
+fn overwritten_photo_is_kept_as_missing_and_can_return() {
+    let f = Fixture::new();
+    let a = f.photo("a.jpg", 1);
+    let b = f.photo("b.jpg", 200);
+    touch(&a, 1);
+    touch(&b, 2);
+    let saved = fs::read(&b).unwrap();
+    let (root, _) = f.start();
+    let (id_a, id_b) = (f.id_of("a.jpg"), f.id_of("b.jpg"));
+
+    fs::rename(&a, &b).unwrap(); // a replaces b
+    f.scan(root);
+    assert_eq!(f.names(), ["b.jpg"]);
+    assert_eq!(f.id_of("b.jpg"), id_a);
+
+    fs::write(f.root.join("restored.jpg"), saved).unwrap();
+    f.scan(root);
+    assert_eq!(f.id_of("restored.jpg"), id_b);
+    assert_eq!(f.id_of("b.jpg"), id_a);
+}
+
+#[test]
+fn copies_are_separate_photos() {
+    let f = Fixture::new();
+    let a = f.photo("a.jpg", 1);
+    let (root, _) = f.start();
+    let id = f.id_of("a.jpg");
+    fs::copy(&a, f.root.join("copy.jpg")).unwrap();
+    assert_eq!(f.scan(root).added, 1);
+    assert_eq!(f.id_of("a.jpg"), id);
+    assert_eq!(f.names().len(), 2);
+}
+
+#[test]
+fn deleted_photos_go_missing_and_come_back() {
+    let f = Fixture::new();
+    let a = f.photo("a.jpg", 1);
+    f.photo("b.jpg", 2);
+    let (root, _) = f.start();
+    let id = f.id_of("a.jpg");
+    let bytes = fs::read(&a).unwrap();
+    fs::remove_file(&a).unwrap();
+    assert_eq!(f.scan(root).missing, 1);
+    assert_eq!(f.names(), ["b.jpg"]);
+    assert_eq!(f.scan(root).missing, 0, "reported once");
+    fs::write(&a, bytes).unwrap();
+    assert_eq!(f.scan(root).added, 0);
+    assert_eq!(f.id_of("a.jpg"), id);
+}
+
+#[test]
+fn unavailable_root_marks_nothing_missing() {
+    let f = Fixture::new();
+    f.photo("a.jpg", 1);
+    let (root, _) = f.start();
+    let away = f.root.with_file_name("Away");
+    fs::rename(&f.root, &away).unwrap();
+    assert!(scan(&f.library, root, &|_| {}).is_err());
+    assert_eq!(f.names(), ["a.jpg"]);
+}
+
+#[test]
+fn corrupt_photo_is_reported_and_does_not_stop_the_scan() {
+    let f = Fixture::new();
+    f.photo("good.jpg", 1);
+    fs::write(f.root.join("bad.jpg"), b"not an image").unwrap();
+    let (_, summary) = f.start();
+    assert_eq!((summary.added, summary.failed), (2, 1));
+    let photos = f.library.photos(None).unwrap();
+    let bad = photos.iter().find(|p| p.name == "bad.jpg").unwrap();
+    assert!(bad.thumb.is_none() && bad.thumb_error.is_some());
+}
+
+#[test]
+fn deleted_thumbnail_cache_is_rebuilt() {
+    let f = Fixture::new();
+    f.photo("a.jpg", 1);
+    let (root, _) = f.start();
+    let thumb = f.library.photos(None).unwrap().remove(0).thumb.unwrap();
+    fs::remove_file(&thumb).unwrap();
+    f.scan(root);
+    assert!(thumb.exists());
+}
+
+#[test]
+fn overlapping_roots_do_not_duplicate_photos() {
+    let f = Fixture::new();
+    f.photo("Sub/a.jpg", 1);
+    fs::create_dir_all(f.root.join("Empty")).unwrap();
+    let sub = f.library.add_root(&f.root.join("Sub")).unwrap();
+    f.library.add_root(&f.root.join("Empty")).unwrap();
+    f.scan(sub);
+    let id = f.id_of("a.jpg");
+
+    let (root, summary) = f.start();
+    assert_eq!(summary.added, 0);
+    assert_eq!(f.id_of("a.jpg"), id);
+    let folders = f.library.folders().unwrap();
+    assert_eq!(folders.iter().filter(|x| x.is_root).count(), 1);
+    assert_eq!(f.library.photos(Some(root)).unwrap().len(), 1);
+    assert!(f.library.add_root(&f.root.join("Sub")).is_err());
+}
+
+#[test]
+fn a_similarly_named_folder_is_not_nested() {
+    let f = Fixture::new();
+    let other = f.root.with_file_name("Photos 2");
+    fs::create_dir(&other).unwrap();
+    f.start();
+    f.library.add_root(&other).unwrap();
+}
+
+#[test]
+fn removing_a_root_leaves_photo_files_alone() {
+    let f = Fixture::new();
+    let a = f.photo("Sub/a.jpg", 1);
+    let (root, _) = f.start();
+    let thumb = f.library.photos(None).unwrap().remove(0).thumb.unwrap();
+    f.library.remove_root(root).unwrap();
+    assert!(a.exists());
+    assert!(!thumb.exists());
+    assert!(f.library.photos(None).unwrap().is_empty());
+    assert!(f.library.folders().unwrap().is_empty());
+}
+
+#[test]
+fn does_not_index_its_own_thumbnails() {
+    let f = Fixture::new();
+    f.photo("a.jpg", 1);
+    let library = Library::open(&f.root.join("data")).unwrap();
+    let id = library.add_root(&f.root).unwrap();
+    scan(&library, id, &|_| {}).unwrap();
+    assert_eq!(scan(&library, id, &|_| {}).unwrap(), Summary::default());
+    assert_eq!(library.photos(None).unwrap().len(), 1);
+}
+
+#[test]
+fn only_one_scan_runs_at_a_time() {
+    let f = Fixture::new();
+    f.photo("a.jpg", 1);
+    let id = f.library.add_root(&f.root).unwrap();
+    let nested = AtomicUsize::new(0);
+    scan(&f.library, id, &|_| {
+        assert!(scan(&f.library, id, &|_| {}).is_err());
+        nested.fetch_add(1, Ordering::Relaxed);
+    })
+    .unwrap();
+    assert!(nested.into_inner() > 0);
+    f.scan(id);
+}
+
+#[test]
+fn dates_are_known_before_thumbnails_appear() {
+    let f = Fixture::new();
+    write_exif_jpeg(&f.root.join("phone.jpg"));
+    f.photo("plain.jpg", 1);
+    let id = f.library.add_root(&f.root).unwrap();
+    let checked = AtomicUsize::new(0);
+    scan(&f.library, id, &|progress| {
+        if progress.stage == Stage::Thumbnails {
+            let photos = f.library.photos(None).unwrap();
+            assert_eq!(photos[0].name, "plain.jpg");
+            assert_eq!(photos[1].date, "2024-05-06T07:08:09");
+            checked.fetch_add(1, Ordering::Relaxed);
+        }
+    })
+    .unwrap();
+    assert_eq!(checked.into_inner(), 2);
+}

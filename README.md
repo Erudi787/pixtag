@@ -2,23 +2,38 @@
 
 A desktop photo viewer for tagging, filtering and batch-renaming local photos. Built with Tauri 2 (Rust), React and TypeScript.
 
-> **Status: early development.** The project is scaffolded and runs, but the photo features below are not built yet. `pixtag` is a working title.
+> **Status: early development.** You can add folders and browse their photos in a grid. The full-size viewer, tags and batch rename are not built yet. `pixtag` is a working title.
 
 ## Roadmap
 
 - [x] **1. Setup:** Tauri + React + TypeScript project that builds and launches
-- [ ] **2. Scan and grid:** add a folder, index it in SQLite, show a cached thumbnail grid
+- [x] **2. Scan and grid:** add a folder, index it in SQLite, show a cached thumbnail grid
 - [ ] **3. Viewer:** full-size view, keyboard navigation, zoom and pan, EXIF panel
 - [ ] **4. Tags:** tag photos and folders, with autocomplete and bulk tagging
 - [ ] **5. Filter and sort:** combine tags with AND/OR, folder tree with match counts, sort by date or name
 - [ ] **6. Batch rename:** replace, prefix, suffix or insert, with number or letter counters, live preview, conflict checks and undo
 - [ ] **7. Polish:** folder watching, missing-file handling, configurable data location
 
-## Planned design
+## Design
 
 - Photos stay where they are on disk. Tags live in a local SQLite database, not in the image files.
-- Photos are matched by a quick content hash, so tags survive when a file is moved or renamed.
+- Photos are matched by a quick content hash, so tags will survive when a file is moved or renamed and its folder is scanned again.
+- Scanning only reads your photo files. OneDrive photos that are not on this computer are skipped, not downloaded.
 - Everything runs locally, with no account or cloud service.
+
+## Supported files
+
+JPG, PNG, WebP, GIF and BMP. HEIC and RAW are not supported yet.
+
+## Where data is stored
+
+The database and thumbnails go in the operating system's local app data folder. To keep them elsewhere, such as on a bigger drive, create `.pixtag/config.json` in your home folder and restart the app:
+
+```json
+{ "dataDir": "D:\\pixtag-data" }
+```
+
+The `PIXTAG_DATA_DIR` environment variable overrides this, which is handy for testing. If the folder is unavailable, pixtag says so instead of opening an empty library.
 
 ## Development
 
@@ -29,3 +44,5 @@ npm install
 npm run tauri dev     # run the app with hot reload
 npm run tauri build   # build an installer
 ```
+
+In `src-tauri`, `cargo test` runs the backend tests.

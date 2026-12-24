@@ -1,0 +1,93 @@
+import { useState } from "react";
+import type { FolderNode } from "../folders";
+
+interface Props {
+  tree: FolderNode[];
+  selected: number | null;
+  busy: boolean;
+  onSelect: (id: number | null) => void;
+  onAdd: () => void;
+  onRescan: (id: number) => void;
+  onRemove: (folder: FolderNode) => void;
+}
+
+export function Sidebar({ tree, selected, busy, onSelect, onAdd, onRescan, onRemove }: Props) {
+  const [collapsed, setCollapsed] = useState<ReadonlySet<number>>(new Set());
+  const total = tree.reduce((sum, node) => sum + node.total, 0);
+
+  const toggle = (id: number) => {
+    const next = new Set(collapsed);
+    if (!next.delete(id)) next.add(id);
+    setCollapsed(next);
+  };
+
+  const renderNode = (node: FolderNode, depth: number) => {
+    const open = !collapsed.has(node.id);
+    return (
+      <li key={node.id}>
+        <div
+          className="folder"
+          data-selected={selected === node.id || undefined}
+          style={{ paddingLeft: depth * 14 }}
+        >
+          {node.children.length > 0 ? (
+            <button
+              className="twisty"
+              aria-expanded={open}
+              aria-label={`Subfolders of ${node.name}`}
+              onClick={() => toggle(node.id)}
+            >
+              <svg viewBox="0 0 10 10" aria-hidden="true">
+                <path d="M3 1.5 7 5 3 8.5" />
+              </svg>
+            </button>
+          ) : (
+            <span className="twisty" />
+          )}
+          <button
+            className="folder-name"
+            title={node.path}
+            aria-current={selected === node.id || undefined}
+            onClick={() => onSelect(node.id)}
+          >
+            {node.name}
+          </button>
+          <span className="count">{node.total.toLocaleString()}</span>
+        </div>
+        {selected === node.id && node.isRoot && (
+          <div className="folder-actions">
+            <button disabled={busy} onClick={() => onRescan(node.id)}>
+              Rescan
+            </button>
+            <button disabled={busy} onClick={() => onRemove(node)}>
+              Remove
+            </button>
+          </div>
+        )}
+        {open && node.children.length > 0 && (
+          <ul>{node.children.map((child) => renderNode(child, depth + 1))}</ul>
+        )}
+      </li>
+    );
+  };
+
+  return (
+    <nav className="sidebar" aria-label="Folders">
+      <div className="folder" data-selected={selected === null || undefined}>
+        <span className="twisty" />
+        <button
+          className="folder-name"
+          aria-current={selected === null || undefined}
+          onClick={() => onSelect(null)}
+        >
+          All photos
+        </button>
+        <span className="count">{total.toLocaleString()}</span>
+      </div>
+      <ul className="tree">{tree.map((node) => renderNode(node, 0))}</ul>
+      <button className="add-folder" disabled={busy} onClick={onAdd}>
+        Add folder
+      </button>
+    </nav>
+  );
+}
