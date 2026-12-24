@@ -1,6 +1,7 @@
 //! The photo library: folders the user added, and the queries the UI needs.
 
 use crate::db;
+use crate::image_file::{self, Camera};
 use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -54,6 +55,18 @@ pub struct Photo {
     pub date: String,
     pub thumb: Option<PathBuf>,
     pub thumb_error: Option<String>,
+    /// Changes when the file's content does.
+    pub hash: String,
+}
+
+/// Read from the file itself when asked for, rather than stored.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PhotoDetails {
+    pub size: u64,
+    pub modified_ms: i64,
+    #[serde(flatten)]
+    pub camera: Camera,
 }
 
 impl Library {
@@ -159,12 +172,36 @@ impl Library {
         Ok(folders)
     }
 
+    pub fn photo_path(&self, id: i64) -> Result<PathBuf> {
+        let path: String = self
+            .conn()
+            .query_row(
+                "SELECT path FROM photos WHERE id = ?1 AND missing = 0",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .context("That photo is not in your library")?;
+        Ok(path.into())
+    }
+
+    pub fn photo_details(&self, id: i64) -> Result<PhotoDetails> {
+        let path = self.photo_path(id)?;
+        let metadata =
+            fs::metadata(&path).with_context(|| format!("Could not read {}", path.display()))?;
+        Ok(PhotoDetails {
+            size: metadata.len(),
+            modified_ms: image_file::modified_ms(&metadata),
+            camera: image_file::camera(&path),
+        })
+    }
+
     /// Photos directly inside a folder, or every photo for `None`.
     pub fn photos(&self, folder_id: Option<i64>) -> Result<Vec<Photo>> {
         let conn = self.conn();
         let photos = conn
             .prepare(&format!(
-                "SELECT id, name, path, width, height, {DATE}, thumb, thumb_error
+                "SELECT id, name, path, width, height, {DATE}, thumb, thumb_error, file_hash
                  FROM photos
                  WHERE missing = 0 AND (?1 IS NULL OR folder_id = ?1)
                  {DISPLAY_ORDER}"
@@ -181,6 +218,7 @@ impl Library {
                         .get::<_, Option<String>>(6)?
                         .map(|name| self.thumbs_dir.join(name)),
                     thumb_error: r.get(7)?,
+                    hash: r.get(8)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;

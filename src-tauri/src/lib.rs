@@ -5,11 +5,12 @@ mod library;
 mod natural;
 mod scan;
 
-use library::{Folder, Library, Photo};
+use library::{Folder, Library, Photo, PhotoDetails};
 use scan::{Progress, Summary};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use tauri::http::{Request, Response, StatusCode, header};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindowBuilder};
 
 /// Holds the startup error if the library could not be opened, so the window
@@ -47,6 +48,11 @@ async fn list_photos(
 }
 
 #[tauri::command]
+async fn photo_details(state: State<'_, LibraryState>, id: i64) -> CommandResult<PhotoDetails> {
+    run_on_library(state, move |library| library.photo_details(id)).await
+}
+
+#[tauri::command]
 async fn add_folder(state: State<'_, LibraryState>, path: PathBuf) -> CommandResult<i64> {
     run_on_library(state, move |library| library.add_root(&path)).await
 }
@@ -77,6 +83,34 @@ async fn scan_folder(
     .await
 }
 
+/// Answers `photo://localhost/<id>` with the full photo. Going through the id
+/// means the window can only ever read files that are in the library.
+fn serve_photo(app: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+    let read = || -> anyhow::Result<Vec<u8>> {
+        let id = request.uri().path().trim_start_matches('/').parse()?;
+        let state = app.state::<LibraryState>();
+        let library = state.0.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?;
+        Ok(std::fs::read(library.photo_path(id)?)?)
+    };
+    let mut response = Response::new(Vec::new());
+    match read() {
+        Ok(bytes) => {
+            let mime = image::guess_format(&bytes)
+                .map_or("application/octet-stream", |format| format.to_mime_type());
+            let headers = response.headers_mut();
+            headers.insert(header::CONTENT_TYPE, header::HeaderValue::from_static(mime));
+            // Do not fill the disk with second copies of the user's photos.
+            headers.insert(
+                header::CACHE_CONTROL,
+                header::HeaderValue::from_static("no-store"),
+            );
+            *response.body_mut() = bytes;
+        }
+        Err(_) => *response.status_mut() = StatusCode::NOT_FOUND,
+    }
+    response
+}
+
 fn open_library(app: &tauri::App) -> anyhow::Result<Library> {
     let paths = app.path();
     let data_dir = config::data_dir(
@@ -93,9 +127,16 @@ fn open_library(app: &tauri::App) -> anyhow::Result<Library> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .register_asynchronous_uri_scheme_protocol("photo", |context, request, responder| {
+            let app = context.app_handle().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                responder.respond(serve_photo(&app, &request));
+            });
+        })
         .invoke_handler(tauri::generate_handler![
             list_folders,
             list_photos,
+            photo_details,
             add_folder,
             remove_folder,
             scan_folder

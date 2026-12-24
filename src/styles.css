@@ -9,7 +9,11 @@
   --text: light-dark(#1c1c1c, #ededed);
   --muted: light-dark(#5f5f5f, #a3a3a3);
   --error: light-dark(#a3231b, #ff9a8f);
-  font: 14px/1.4 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  font:
+    14px/1.4 "Segoe UI Variable Text",
+    "Segoe UI",
+    system-ui,
+    sans-serif;
   color: var(--text);
   background: var(--bg);
 }
@@ -21,8 +25,10 @@
 body,
 h1,
 p,
+h2,
 ul,
-figure {
+dl,
+dd {
   margin: 0;
   padding: 0;
 }
@@ -215,7 +221,14 @@ h1 {
   display: grid;
 }
 
-figure img,
+.photo-tile {
+  display: block;
+  width: 100%;
+  padding: 0;
+  text-align: left;
+}
+
+.photo-tile img,
 .no-thumb {
   display: block;
   width: 100%;
@@ -234,7 +247,12 @@ figure img,
   text-align: center;
 }
 
-figcaption {
+.photo-tile:hover img {
+  filter: brightness(1.08);
+}
+
+.photo-name {
+  display: block;
   height: 24px;
   overflow: hidden;
   color: var(--muted);
@@ -257,7 +275,8 @@ figcaption {
   display: block;
   aspect-ratio: 1;
   padding: 22px 10px 10px;
-  background: linear-gradient(var(--selected), var(--selected)) 0 0 / 46% 12px no-repeat,
+  background:
+    linear-gradient(var(--selected), var(--selected)) 0 0 / 46% 12px no-repeat,
     linear-gradient(var(--selected), var(--selected)) 0 12px / 100% 100% no-repeat;
   border-radius: 6px;
 }
@@ -331,4 +350,201 @@ progress {
   max-width: 280px;
   height: 6px;
   accent-color: var(--text);
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* Viewer. Always dark, so nothing on screen outshines the photo. */
+
+.viewer {
+  position: fixed;
+  inset: 0;
+  color-scheme: dark;
+  display: flex;
+  flex-direction: column;
+  color: var(--text);
+  background: #101010;
+  outline: none;
+  user-select: none;
+}
+
+.viewer-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 46px;
+  padding: 0 10px;
+  background: var(--bg);
+}
+
+.viewer-bar button {
+  height: 30px;
+  padding: 0 10px;
+}
+
+.viewer-bar button:hover {
+  background: var(--hover);
+}
+
+.viewer-bar button[aria-pressed="true"] {
+  background: var(--selected);
+}
+
+.viewer-bar h2 {
+  margin-left: 8px;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.position {
+  flex: 1 0 auto;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.zoom {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.zoom button:nth-child(2) {
+  width: 60px;
+  padding: 0;
+}
+
+.viewer-bar > button {
+  flex: none;
+}
+
+.viewer-body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.stage {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  touch-action: none;
+}
+
+.stage[data-zoomed] {
+  cursor: grab;
+}
+
+.stage[data-zoomed]:active {
+  cursor: grabbing;
+}
+
+.slide {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+}
+
+.slide img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.slide-error {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  padding: 0 72px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.step {
+  position: absolute;
+  top: 50%;
+  width: 44px;
+  height: 72px;
+  display: grid;
+  place-items: center;
+  background: rgb(0 0 0 / 45%);
+  opacity: 0;
+  transform: translateY(-50%);
+}
+
+.step[data-side="left"] {
+  left: 10px;
+}
+
+.step[data-side="right"] {
+  right: 10px;
+}
+
+.stage:hover .step,
+.step:focus-visible {
+  opacity: 1;
+}
+
+.step:hover {
+  background: rgb(0 0 0 / 70%);
+}
+
+.step svg {
+  width: 10px;
+  fill: none;
+  stroke: #fff;
+  stroke-width: 2;
+}
+
+.viewer[data-fullscreen] .viewer-bar {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 1;
+}
+
+.viewer[data-fullscreen] .info {
+  padding-top: 62px;
+}
+
+.viewer[data-idle] {
+  cursor: none;
+}
+
+.viewer[data-idle] :is(.viewer-bar, .step):not(:focus-within, :focus) {
+  opacity: 0;
+}
+
+.info {
+  flex: none;
+  width: 264px;
+  padding: 16px;
+  overflow-y: auto;
+  background: var(--bg);
+  border-left: 1px solid var(--line);
+  user-select: text;
+}
+
+.info dl {
+  display: grid;
+  gap: 14px;
+}
+
+.info dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.info dd {
+  overflow-wrap: anywhere;
+}
+
+.info-error {
+  margin-bottom: 14px;
+  color: var(--error);
 }

@@ -74,7 +74,7 @@ fn touch(path: &Path, seconds: u64) {
 
 /// A JPEG with EXIF: rotated 90 degrees, taken 2024-05-06 07:08:09.
 fn write_exif_jpeg(path: &Path) {
-    use exif::{Field, In, Tag, Value, experimental::Writer};
+    use exif::{Field, In, Rational, Tag, Value, experimental::Writer};
     let fields = [
         Field {
             tag: Tag::Orientation,
@@ -85,6 +85,39 @@ fn write_exif_jpeg(path: &Path) {
             tag: Tag::DateTimeOriginal,
             ifd_num: In::PRIMARY,
             value: Value::Ascii(vec![b"2024:05:06 07:08:09".to_vec()]),
+        },
+        Field {
+            tag: Tag::Make,
+            ifd_num: In::PRIMARY,
+            value: Value::Ascii(vec![b"Canon".to_vec()]),
+        },
+        Field {
+            tag: Tag::Model,
+            ifd_num: In::PRIMARY,
+            value: Value::Ascii(vec![b"Canon EOS R6 ".to_vec()]),
+        },
+        Field {
+            tag: Tag::FNumber,
+            ifd_num: In::PRIMARY,
+            value: Value::Rational(vec![Rational { num: 28, denom: 10 }]),
+        },
+        Field {
+            tag: Tag::ExposureTime,
+            ifd_num: In::PRIMARY,
+            value: Value::Rational(vec![Rational {
+                num: 10,
+                denom: 1250,
+            }]),
+        },
+        Field {
+            tag: Tag::PhotographicSensitivity,
+            ifd_num: In::PRIMARY,
+            value: Value::Short(vec![400]),
+        },
+        Field {
+            tag: Tag::FocalLength,
+            ifd_num: In::PRIMARY,
+            value: Value::Rational(vec![Rational { num: 0, denom: 1 }]),
         },
     ];
     let mut writer = Writer::new();
@@ -402,4 +435,40 @@ fn photos_are_sorted_by_folder_then_name() {
     let photos = f.library.photos(None).unwrap();
     let names: Vec<_> = photos.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(names, ["IMG_9.jpg", "img_10.jpg", "b.jpg", "a.jpg"]);
+}
+
+#[test]
+fn describes_how_a_photo_was_taken() {
+    let f = Fixture::new();
+    write_exif_jpeg(&f.root.join("phone.jpg"));
+    f.photo("plain.png", 1);
+    f.start();
+    let details = f.library.photo_details(f.id_of("phone.jpg")).unwrap();
+    assert!(details.size > 0 && details.modified_ms > 0);
+    let expected = image_file::Camera {
+        taken_at: Some("2024-05-06T07:08:09".into()),
+        camera: Some("Canon EOS R6".into()),
+        aperture: Some("f/2.8".into()),
+        shutter: Some("1/125 s".into()),
+        iso: Some("ISO 400".into()),
+        lens: None,
+        focal_length: None, // recorded as zero, meaning unknown
+    };
+    assert_eq!(details.camera, expected);
+    let plain = f.library.photo_details(f.id_of("plain.png")).unwrap();
+    assert_eq!(plain.camera, image_file::Camera::default());
+}
+
+#[test]
+fn only_present_library_photos_can_be_opened() {
+    let f = Fixture::new();
+    let a = f.photo("a.jpg", 1);
+    let (root, _) = f.start();
+    let id = f.id_of("a.jpg");
+    assert_eq!(f.library.photo_path(id).unwrap(), a);
+    assert!(f.library.photo_path(id + 1).is_err());
+    fs::remove_file(&a).unwrap();
+    assert!(f.library.photo_details(id).is_err());
+    f.scan(root);
+    assert!(f.library.photo_path(id).is_err());
 }

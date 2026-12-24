@@ -4,6 +4,7 @@ import { confirm, open } from "@tauri-apps/plugin-dialog";
 import { api, type Folder, type Photo, type ScanProgress } from "./api";
 import { PhotoGrid } from "./components/PhotoGrid";
 import { Sidebar } from "./components/Sidebar";
+import { Viewer } from "./components/Viewer";
 import { buildTree, describeScan, pathTo, plural, type FolderNode } from "./folders";
 
 const REFRESH_MS = 1000;
@@ -13,6 +14,8 @@ export default function App() {
   // Remembers whose photos these are, so a newly opened folder never shows old ones.
   const [loaded, setLoaded] = useState<{ folderId: number | null; photos: Photo[] } | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
+  const [viewing, setViewing] = useState<Photo | null>(null);
+  const [lastViewed, setLastViewed] = useState<Photo | null>(null);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<ScanProgress | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -92,59 +95,77 @@ export default function App() {
   const subfolders = trail.at(-1)?.children ?? [];
   const photos = loaded?.folderId === selected ? loaded.photos : null;
 
+  // Looked up each time, because a running scan can change the list.
+  const viewIndex = (viewing && photos?.findIndex((photo) => photo.id === viewing.id)) ?? -1;
+
   return (
-    <div className="app">
-      <Sidebar
-        tree={tree}
-        selected={selected}
-        busy={busy}
-        onSelect={setSelected}
-        onAdd={addFolder}
-        onRescan={(id) => run(() => scan(id))}
-        onRemove={removeFolder}
-      />
-      <main>
-        <header>
-          {trail.slice(0, -1).map((folder) => (
-            <span className="crumb" key={folder.id}>
-              <button onClick={() => setSelected(folder.id)}>{folder.name}</button>
-              <span aria-hidden="true">›</span>
-            </span>
-          ))}
-          <h1>{trail.at(-1)?.name ?? "All photos"}</h1>
-          {photos && (
-            <span className="summary">
-              {subfolders.length > 0 && `${plural(subfolders.length, "folder")}, `}
-              {plural(photos.length, "photo")}
-            </span>
+    <>
+      <div className="app" inert={viewIndex >= 0}>
+        <Sidebar
+          tree={tree}
+          selected={selected}
+          busy={busy}
+          onSelect={setSelected}
+          onAdd={addFolder}
+          onRescan={(id) => run(() => scan(id))}
+          onRemove={removeFolder}
+        />
+        <main>
+          <header>
+            {trail.slice(0, -1).map((folder) => (
+              <span className="crumb" key={folder.id}>
+                <button onClick={() => setSelected(folder.id)}>{folder.name}</button>
+                <span aria-hidden="true">›</span>
+              </span>
+            ))}
+            <h1>{trail.at(-1)?.name ?? "All photos"}</h1>
+            {photos && (
+              <span className="summary">
+                {subfolders.length > 0 && `${plural(subfolders.length, "folder")}, `}
+                {plural(photos.length, "photo")}
+              </span>
+            )}
+          </header>
+          {photos && subfolders.length + photos.length > 0 ? (
+            <PhotoGrid
+              key={selected ?? "all"}
+              folders={subfolders}
+              photos={photos}
+              onOpenFolder={setSelected}
+              onOpenPhoto={setViewing}
+              reveal={lastViewed}
+            />
+          ) : (
+            folders && (
+              <div className="empty">
+                {folders.length === 0 ? (
+                  <>
+                    <p>Add a folder to see its photos here. Nothing is moved or copied.</p>
+                    <button className="primary" disabled={busy} onClick={addFolder}>
+                      Add folder
+                    </button>
+                  </>
+                ) : (
+                  !busy && photos && <p>No JPG, PNG, WebP, GIF or BMP photos in here.</p>
+                )}
+              </div>
+            )
           )}
-        </header>
-        {photos && subfolders.length + photos.length > 0 ? (
-          <PhotoGrid
-            key={selected ?? "all"}
-            folders={subfolders}
-            photos={photos}
-            onOpenFolder={setSelected}
-          />
-        ) : (
-          folders && (
-            <div className="empty">
-              {folders.length === 0 ? (
-                <>
-                  <p>Add a folder to see its photos here. Nothing is moved or copied.</p>
-                  <button className="primary" disabled={busy} onClick={addFolder}>
-                    Add folder
-                  </button>
-                </>
-              ) : (
-                !busy && photos && <p>No JPG, PNG, WebP, GIF or BMP photos in here.</p>
-              )}
-            </div>
-          )
-        )}
-        <Status busy={busy} progress={progress} notice={notice} error={error} />
-      </main>
-    </div>
+          <Status busy={busy} progress={progress} notice={notice} error={error} />
+        </main>
+      </div>
+      {photos && viewIndex >= 0 && (
+        <Viewer
+          photos={photos}
+          index={viewIndex}
+          onShow={setViewing}
+          onClose={() => {
+            setLastViewed(viewing);
+            setViewing(null);
+          }}
+        />
+      )}
+    </>
   );
 }
 

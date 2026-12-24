@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { Photo } from "../api";
@@ -13,10 +13,13 @@ interface Props {
   folders: FolderNode[];
   photos: Photo[];
   onOpenFolder: (id: number) => void;
+  onOpenPhoto: (photo: Photo) => void;
+  /** A photo to scroll to and focus, such as the last one viewed. */
+  reveal: Photo | null;
 }
 
 /** Shows folders, then photos, rendering only the rows near the visible area. */
-export function PhotoGrid({ folders, photos, onOpenFolder }: Props) {
+export function PhotoGrid({ folders, photos, onOpenFolder, onOpenPhoto, reveal }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
 
@@ -33,7 +36,7 @@ export function PhotoGrid({ folders, photos, onOpenFolder }: Props) {
     const folder = folders[index];
     if (folder) return <FolderTile key={`f${folder.id}`} folder={folder} onOpen={onOpenFolder} />;
     const photo = photos[index - folders.length];
-    return photo && <PhotoTile key={photo.id} photo={photo} />;
+    return photo && <PhotoTile key={photo.id} photo={photo} onOpen={onOpenPhoto} />;
   };
 
   const inner = Math.max(width - PADDING * 2, 0);
@@ -52,6 +55,19 @@ export function PhotoGrid({ folders, photos, onOpenFolder }: Props) {
 
   // Row heights are cached, so resizing the window has to clear them.
   useEffect(() => virtualizer.measure(), [virtualizer, rowHeight]);
+
+  const revealPhoto = useEffectEvent((target: Photo) => {
+    const index = photos.findIndex((photo) => photo.id === target.id);
+    if (index < 0) return;
+    virtualizer.scrollToIndex(Math.floor((folders.length + index) / columns));
+    // The row may only be rendered once the scrolling has happened.
+    const timer = setTimeout(() => {
+      const tile = scroller.current?.querySelector<HTMLElement>(`[data-photo="${target.id}"]`);
+      tile?.focus({ preventScroll: true });
+    }, 50);
+    return () => clearTimeout(timer);
+  });
+  useEffect(() => (reveal ? revealPhoto(reveal) : undefined), [reveal]);
 
   return (
     <div className="grid" ref={scroller} tabIndex={0} aria-label="Photos">
@@ -99,17 +115,24 @@ function FolderTile({ folder, onOpen }: { folder: FolderNode; onOpen: (id: numbe
   );
 }
 
-function PhotoTile({ photo }: { photo: Photo }) {
+function PhotoTile({ photo, onOpen }: { photo: Photo; onOpen: (photo: Photo) => void }) {
   return (
-    <figure role="listitem" title={photo.path}>
-      {photo.thumb ? (
-        <img src={convertFileSrc(photo.thumb)} alt="" decoding="async" draggable={false} />
-      ) : (
-        <div className="no-thumb" title={photo.thumbError ?? undefined}>
-          {photo.thumbError ? "Can't preview this file" : ""}
-        </div>
-      )}
-      <figcaption>{photo.name}</figcaption>
-    </figure>
+    <div role="listitem">
+      <button
+        className="photo-tile"
+        data-photo={photo.id}
+        title={photo.path}
+        onClick={() => onOpen(photo)}
+      >
+        {photo.thumb ? (
+          <img src={convertFileSrc(photo.thumb)} alt="" decoding="async" draggable={false} />
+        ) : (
+          <span className="no-thumb" title={photo.thumbError ?? undefined}>
+            {photo.thumbError ? "Can't preview this file" : ""}
+          </span>
+        )}
+        <span className="photo-name">{photo.name}</span>
+      </button>
+    </div>
   );
 }

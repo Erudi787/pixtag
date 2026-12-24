@@ -20,7 +20,6 @@ use std::fs::{self, Metadata};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
-use std::time::UNIX_EPOCH;
 use walkdir::{DirEntry, WalkDir};
 
 #[derive(Serialize, Clone, Copy, PartialEq, Debug)]
@@ -159,7 +158,7 @@ fn walk(root: &Path, data_dir: &Path) -> Walk {
         } else {
             out.files.push(Found {
                 size: metadata.len() as i64,
-                modified_ms: modified_ms(&metadata),
+                modified_ms: image_file::modified_ms(&metadata),
                 path: entry.into_path(),
             });
         }
@@ -483,14 +482,6 @@ fn name(found: &Found) -> String {
         .unwrap_or_default()
         .to_string_lossy()
         .into_owned()
-}
-
-fn modified_ms(metadata: &Metadata) -> i64 {
-    metadata
-        .modified()
-        .ok()
-        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-        .map_or(0, |elapsed| elapsed.as_millis() as i64)
 }
 
 /// True only when the file is really gone, not when its drive is unplugged.
