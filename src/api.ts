@@ -9,6 +9,8 @@ export interface Folder {
   isRoot: boolean;
   /** Photos directly inside, not counting subfolders. */
   photoCount: number;
+  /** Thumbnail of the first photo directly inside. */
+  cover: string | null;
 }
 
 export interface Photo {

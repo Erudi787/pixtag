@@ -2,6 +2,7 @@ mod config;
 mod db;
 mod image_file;
 mod library;
+mod natural;
 mod scan;
 
 use library::{Folder, Library, Photo};

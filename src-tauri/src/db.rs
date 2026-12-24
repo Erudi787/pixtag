@@ -12,6 +12,8 @@ pub fn open(path: &Path) -> Result<Connection> {
     conn.execute_batch(
         "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
     )?;
+    // For queries only: using it in the schema would tie the file to this app.
+    conn.create_collation("NATURAL_ORDER", crate::natural::compare)?;
     migrate(&mut conn)?;
     Ok(conn)
 }

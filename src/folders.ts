@@ -7,6 +7,8 @@ export interface FolderNode {
   isRoot: boolean;
   /** Photos inside, including subfolders. */
   total: number;
+  /** Thumbnail to represent the folder, from a subfolder if need be. */
+  cover: string | null;
   children: FolderNode[];
 }
 
@@ -32,11 +34,22 @@ export function buildTree(folders: Folder[]): FolderNode[] {
           path: folder.path,
           isRoot: folder.isRoot,
           total: children.reduce((sum, child) => sum + child.total, folder.photoCount),
+          cover: folder.cover ?? children.find((child) => child.cover)?.cover ?? null,
           children,
         };
       })
       .filter((node) => node.isRoot || node.total > 0);
   return build(null);
+}
+
+/** The folder with this id, preceded by the folders it is inside. */
+export function pathTo(tree: FolderNode[], id: number | null): FolderNode[] {
+  for (const node of tree) {
+    if (node.id === id) return [node];
+    const below = pathTo(node.children, id);
+    if (below.length > 0) return [node, ...below];
+  }
+  return [];
 }
 
 export function plural(count: number, noun: string): string {

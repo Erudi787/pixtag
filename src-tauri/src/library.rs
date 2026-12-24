@@ -16,10 +16,9 @@ pub const SUBTREE: &str = "WITH RECURSIVE sub(id) AS (
 const DATE: &str = "coalesce(taken_at, strftime('%Y-%m-%dT%H:%M:%S',
     modified_ms / 1000, 'unixepoch', 'localtime'))";
 
-/// The order photos are shown in: newest first.
-pub fn display_order() -> String {
-    format!("ORDER BY {DATE} DESC, name COLLATE NOCASE, id")
-}
+/// The order photos are shown in: by name, one folder after another.
+pub const DISPLAY_ORDER: &str = "ORDER BY
+    (SELECT path FROM folders WHERE id = folder_id) COLLATE NATURAL_ORDER, name COLLATE NATURAL_ORDER, id";
 
 pub struct Library {
     conn: Mutex<Connection>,
@@ -39,6 +38,8 @@ pub struct Folder {
     pub is_root: bool,
     /// Photos directly inside, not counting subfolders.
     pub photo_count: i64,
+    /// Thumbnail of the first photo directly inside.
+    pub cover: Option<PathBuf>,
 }
 
 #[derive(Serialize)]
@@ -135,9 +136,12 @@ impl Library {
         let conn = self.conn();
         let folders = conn
             .prepare(
-                "SELECT f.id, f.parent_id, f.path, f.is_root, count(p.id)
+                "SELECT f.id, f.parent_id, f.path, f.is_root, count(p.id),
+                     (SELECT thumb FROM photos
+                      WHERE folder_id = f.id AND missing = 0 AND thumb IS NOT NULL
+                      ORDER BY name COLLATE NATURAL_ORDER LIMIT 1)
                  FROM folders f LEFT JOIN photos p ON p.folder_id = f.id AND p.missing = 0
-                 GROUP BY f.id ORDER BY f.path COLLATE NOCASE",
+                 GROUP BY f.id ORDER BY f.path COLLATE NATURAL_ORDER",
             )?
             .query_map([], |r| {
                 Ok(Folder {
@@ -146,22 +150,24 @@ impl Library {
                     path: r.get(2)?,
                     is_root: r.get(3)?,
                     photo_count: r.get(4)?,
+                    cover: r
+                        .get::<_, Option<String>>(5)?
+                        .map(|name| self.thumbs_dir.join(name)),
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
         Ok(folders)
     }
 
-    /// Newest first. `folder_id` includes its subfolders; `None` means all.
+    /// Photos directly inside a folder, or every photo for `None`.
     pub fn photos(&self, folder_id: Option<i64>) -> Result<Vec<Photo>> {
         let conn = self.conn();
         let photos = conn
             .prepare(&format!(
-                "{SUBTREE} SELECT id, name, path, width, height, {DATE}, thumb, thumb_error
+                "SELECT id, name, path, width, height, {DATE}, thumb, thumb_error
                  FROM photos
-                 WHERE missing = 0 AND (?1 IS NULL OR folder_id IN (SELECT id FROM sub))
-                 {}",
-                display_order()
+                 WHERE missing = 0 AND (?1 IS NULL OR folder_id = ?1)
+                 {DISPLAY_ORDER}"
             ))?
             .query_map([folder_id], |r| {
                 Ok(Photo {

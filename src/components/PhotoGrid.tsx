@@ -2,14 +2,21 @@ import { useEffect, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { Photo } from "../api";
+import { plural, type FolderNode } from "../folders";
 
 const MIN_TILE = 168;
 const GAP = 12;
 const PADDING = 16;
 const CAPTION = 24;
 
-/** Shows photos in rows, rendering only those near the visible area. */
-export function PhotoGrid({ photos }: { photos: Photo[] }) {
+interface Props {
+  folders: FolderNode[];
+  photos: Photo[];
+  onOpenFolder: (id: number) => void;
+}
+
+/** Shows folders, then photos, rendering only the rows near the visible area. */
+export function PhotoGrid({ folders, photos, onOpenFolder }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
 
@@ -21,13 +28,21 @@ export function PhotoGrid({ photos }: { photos: Photo[] }) {
     return () => observer.disconnect();
   }, []);
 
+  const count = folders.length + photos.length;
+  const tileAt = (index: number) => {
+    const folder = folders[index];
+    if (folder) return <FolderTile key={`f${folder.id}`} folder={folder} onOpen={onOpenFolder} />;
+    const photo = photos[index - folders.length];
+    return photo && <PhotoTile key={photo.id} photo={photo} />;
+  };
+
   const inner = Math.max(width - PADDING * 2, 0);
   const columns = Math.max(1, Math.floor((inner + GAP) / (MIN_TILE + GAP)));
   const tile = (inner - GAP * (columns - 1)) / columns;
   const rowHeight = Math.max(tile, 1) + CAPTION + GAP;
 
   const virtualizer = useVirtualizer({
-    count: width > 0 ? Math.ceil(photos.length / columns) : 0,
+    count: width > 0 ? Math.ceil(count / columns) : 0,
     getScrollElement: () => scroller.current,
     estimateSize: () => rowHeight,
     overscan: 3,
@@ -53,9 +68,7 @@ export function PhotoGrid({ photos }: { photos: Photo[] }) {
               padding: `0 ${PADDING}px`,
             }}
           >
-            {photos.slice(row.index * columns, (row.index + 1) * columns).map((photo) => (
-              <Tile key={photo.id} photo={photo} />
-            ))}
+            {Array.from({ length: columns }, (_, column) => tileAt(row.index * columns + column))}
           </div>
         ))}
       </div>
@@ -63,7 +76,30 @@ export function PhotoGrid({ photos }: { photos: Photo[] }) {
   );
 }
 
-function Tile({ photo }: { photo: Photo }) {
+function FolderTile({ folder, onOpen }: { folder: FolderNode; onOpen: (id: number) => void }) {
+  return (
+    <div role="listitem">
+      <button
+        className="folder-tile"
+        title={folder.path}
+        aria-label={`Open ${folder.name}, ${plural(folder.total, "photo")}`}
+        onClick={() => onOpen(folder.id)}
+      >
+        <span className="folder-cover">
+          {folder.cover && (
+            <img src={convertFileSrc(folder.cover)} alt="" decoding="async" draggable={false} />
+          )}
+        </span>
+        <span className="folder-caption">
+          <span>{folder.name}</span>
+          <span>{folder.total.toLocaleString()}</span>
+        </span>
+      </button>
+    </div>
+  );
+}
+
+function PhotoTile({ photo }: { photo: Photo }) {
   return (
     <figure role="listitem" title={photo.path}>
       {photo.thumb ? (

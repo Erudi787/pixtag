@@ -1,7 +1,6 @@
 //! Brings the database in line with a library folder on disk.
 //!
 //! Stage 1 reads new files and matches them to known photos, in one transaction.
-//! It includes dates, so photos do not change places once they are on screen.
 //! Stage 2 makes the thumbnails that are lacking, in display order, saving each
 //! as it finishes, so an interrupted scan simply continues next time.
 //!
@@ -10,7 +9,7 @@
 
 use crate::image_file::{self, Details};
 use crate::library::{
-    Library, SUBTREE, display_order, ensure_folder, is_within, path_key, to_text,
+    DISPLAY_ORDER, Library, SUBTREE, ensure_folder, is_within, path_key, to_text,
 };
 use anyhow::{Context, Result, anyhow};
 use rayon::prelude::*;
@@ -415,8 +414,7 @@ fn make_thumbnails(
         .conn()
         .prepare(&format!(
             "{SUBTREE} SELECT id, path, file_hash, thumb FROM photos
-             WHERE missing = 0 AND folder_id IN (SELECT id FROM sub) {}",
-            display_order()
+             WHERE missing = 0 AND folder_id IN (SELECT id FROM sub) {DISPLAY_ORDER}"
         ))?
         .query_map([root_id], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))

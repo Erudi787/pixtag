@@ -127,7 +127,11 @@ fn indexes_photos_and_skips_the_rest() {
     assert_eq!(folders.len(), 2);
     assert_eq!(folders[1].parent_id, Some(id));
     assert_eq!(f.library.photos(Some(folders[1].id)).unwrap().len(), 1);
-    assert_eq!(f.library.photos(Some(id)).unwrap().len(), 2);
+    // A folder lists only its own photos; subfolders are opened separately.
+    let direct = f.library.photos(Some(id)).unwrap();
+    assert_eq!(direct.len(), 1);
+    assert_eq!(direct[0].name, "a.jpg");
+    assert_eq!(folders[0].cover, direct[0].thumb);
 
     assert_eq!(f.scan(id), Summary::default(), "a rescan finds nothing new");
 }
@@ -311,7 +315,11 @@ fn overlapping_roots_do_not_duplicate_photos() {
     assert_eq!(f.id_of("a.jpg"), id);
     let folders = f.library.folders().unwrap();
     assert_eq!(folders.iter().filter(|x| x.is_root).count(), 1);
-    assert_eq!(f.library.photos(Some(root)).unwrap().len(), 1);
+    assert!(
+        folders
+            .iter()
+            .any(|x| x.parent_id == Some(root) && x.photo_count == 1)
+    );
     assert!(f.library.add_root(&f.root.join("Sub")).is_err());
 }
 
@@ -373,11 +381,25 @@ fn dates_are_known_before_thumbnails_appear() {
     scan(&f.library, id, &|progress| {
         if progress.stage == Stage::Thumbnails {
             let photos = f.library.photos(None).unwrap();
-            assert_eq!(photos[0].name, "plain.jpg");
-            assert_eq!(photos[1].date, "2024-05-06T07:08:09");
+            assert_eq!(photos[0].date, "2024-05-06T07:08:09");
             checked.fetch_add(1, Ordering::Relaxed);
         }
     })
     .unwrap();
     assert_eq!(checked.into_inner(), 2);
+}
+
+#[test]
+fn photos_are_sorted_by_folder_then_name() {
+    let f = Fixture::new();
+    for (shade, name) in ["Day 10/a.jpg", "Day 2/b.jpg", "img_10.jpg", "IMG_9.jpg"]
+        .iter()
+        .enumerate()
+    {
+        f.photo(name, shade as u8);
+    }
+    f.start();
+    let photos = f.library.photos(None).unwrap();
+    let names: Vec<_> = photos.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["IMG_9.jpg", "img_10.jpg", "b.jpg", "a.jpg"]);
 }

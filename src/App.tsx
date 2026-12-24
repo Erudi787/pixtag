@@ -4,13 +4,14 @@ import { confirm, open } from "@tauri-apps/plugin-dialog";
 import { api, type Folder, type Photo, type ScanProgress } from "./api";
 import { PhotoGrid } from "./components/PhotoGrid";
 import { Sidebar } from "./components/Sidebar";
-import { buildTree, describeScan, folderName, plural, type FolderNode } from "./folders";
+import { buildTree, describeScan, pathTo, plural, type FolderNode } from "./folders";
 
 const REFRESH_MS = 1000;
 
 export default function App() {
   const [folders, setFolders] = useState<Folder[] | null>(null);
-  const [photos, setPhotos] = useState<Photo[]>([]);
+  // Remembers whose photos these are, so a newly opened folder never shows old ones.
+  const [loaded, setLoaded] = useState<{ folderId: number | null; photos: Photo[] } | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<ScanProgress | null>(null);
@@ -26,7 +27,7 @@ export default function App() {
       .then(([folders, photos]) => {
         if (stale) return;
         setFolders(folders);
-        setPhotos(photos);
+        setLoaded({ folderId: selected, photos });
       })
       .catch((e) => !stale && setError(String(e)));
     return () => {
@@ -87,7 +88,9 @@ export default function App() {
     });
 
   const tree = useMemo(() => buildTree(folders ?? []), [folders]);
-  const current = folders?.find((folder) => folder.id === selected);
+  const trail = useMemo(() => pathTo(tree, selected), [tree, selected]);
+  const subfolders = trail.at(-1)?.children ?? [];
+  const photos = loaded?.folderId === selected ? loaded.photos : null;
 
   return (
     <div className="app">
@@ -102,11 +105,27 @@ export default function App() {
       />
       <main>
         <header>
-          <h1>{current ? folderName(current.path) : "All photos"}</h1>
-          <span>{plural(photos.length, "photo")}</span>
+          {trail.slice(0, -1).map((folder) => (
+            <span className="crumb" key={folder.id}>
+              <button onClick={() => setSelected(folder.id)}>{folder.name}</button>
+              <span aria-hidden="true">›</span>
+            </span>
+          ))}
+          <h1>{trail.at(-1)?.name ?? "All photos"}</h1>
+          {photos && (
+            <span className="summary">
+              {subfolders.length > 0 && `${plural(subfolders.length, "folder")}, `}
+              {plural(photos.length, "photo")}
+            </span>
+          )}
         </header>
-        {photos.length > 0 ? (
-          <PhotoGrid key={selected ?? "all"} photos={photos} />
+        {photos && subfolders.length + photos.length > 0 ? (
+          <PhotoGrid
+            key={selected ?? "all"}
+            folders={subfolders}
+            photos={photos}
+            onOpenFolder={setSelected}
+          />
         ) : (
           folders && (
             <div className="empty">
@@ -118,7 +137,7 @@ export default function App() {
                   </button>
                 </>
               ) : (
-                !busy && <p>No JPG, PNG, WebP, GIF or BMP photos in here.</p>
+                !busy && photos && <p>No JPG, PNG, WebP, GIF or BMP photos in here.</p>
               )}
             </div>
           )
