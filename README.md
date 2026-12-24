@@ -2,7 +2,7 @@
 
 A desktop photo viewer for tagging, filtering and batch-renaming local photos. Built with Tauri 2 (Rust), React and TypeScript.
 
-> **Status: early development.** You can add folders, browse their photos, view them full size and tag them. Filtering by tag and batch rename are not built yet. `pixtag` is a working title.
+> **Status: early development.** You can add folders, browse their photos, view them full size, tag them, and filter by tag. Batch rename is not built yet. `pixtag` is a working title.
 
 ## Roadmap
 
@@ -10,7 +10,7 @@ A desktop photo viewer for tagging, filtering and batch-renaming local photos. B
 - [x] **2. Scan and grid:** add a folder, index it in SQLite, show a cached thumbnail grid
 - [x] **3. Viewer:** full-size view, keyboard navigation, zoom and pan, EXIF panel
 - [x] **4. Tags:** tag photos and folders, with autocomplete and bulk tagging
-- [ ] **5. Filter and sort:** combine tags with AND/OR, folder tree with match counts, sort by date or name
+- [x] **5. Filter and sort:** combine tags with AND/OR, folder tree with match counts, sort by date or name
 - [ ] **6. Batch rename:** replace, prefix, suffix or insert, with number or letter counters, live preview, conflict checks and undo
 - [ ] **7. Polish:** folder watching, missing-file handling, configurable data location
 
@@ -32,6 +32,12 @@ Removing a folder from pixtag keeps its tags in the database, so they return if 
 | `T` | Tag the selection, or the focused photo or folder |
 | Ctrl+A | Select all photos shown |
 | Esc | Clear the selection |
+
+## Filtering and sorting
+
+Tick tags in the left panel to show only the photos and folders that have them, in the open folder and its subfolders. With two or more tags, choose whether to match all or any of them. Folder counts then show how much matches inside.
+
+Photos are sorted by name unless you pick another order, which pixtag remembers. Photos without a camera date use the date the file was last modified.
 
 ## Viewer shortcuts
 

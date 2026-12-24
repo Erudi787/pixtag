@@ -1,4 +1,5 @@
 use super::*;
+use crate::library::{Filter, Query, Sort};
 use crate::tags::Targets;
 use image::{Rgb, RgbImage, Rgba, RgbaImage};
 use std::time::{Duration, SystemTime};
@@ -43,7 +44,7 @@ impl Fixture {
     }
 
     fn id_of(&self, name: &str) -> i64 {
-        let photos = self.library.photos(None).unwrap();
+        let photos = self.library.photos(&Query::default()).unwrap();
         let mut found = photos.iter().filter(|p| p.name == name);
         let id = found.next().unwrap_or_else(|| panic!("no {name}")).id;
         assert!(found.next().is_none(), "duplicate {name}");
@@ -53,7 +54,7 @@ impl Fixture {
     fn names(&self) -> Vec<String> {
         let mut names: Vec<_> = self
             .library
-            .photos(None)
+            .photos(&Query::default())
             .unwrap()
             .into_iter()
             .map(|p| p.name)
@@ -152,17 +153,32 @@ fn indexes_photos_and_skips_the_rest() {
     let (id, summary) = f.start();
     assert_eq!(summary.added, 2);
     assert_eq!(f.names(), ["a.jpg", "b.PNG"]);
-    let photo = &f.library.photos(None).unwrap()[0];
+    let photo = &f.library.photos(&Query::default()).unwrap()[0];
     assert_eq!((photo.width, photo.height), (Some(640), Some(400)));
     let thumb = image::open(photo.thumb.as_ref().unwrap()).unwrap();
     assert_eq!((thumb.width(), thumb.height()), (320, 200));
 
-    let folders = f.library.folders().unwrap();
+    let folders = f.library.folders(&Filter::default()).unwrap();
     assert_eq!(folders.len(), 2);
     assert_eq!(folders[1].parent_id, Some(id));
-    assert_eq!(f.library.photos(Some(folders[1].id)).unwrap().len(), 1);
+    assert_eq!(
+        f.library
+            .photos(&Query {
+                folder_id: Some(folders[1].id),
+                ..Query::default()
+            })
+            .unwrap()
+            .len(),
+        1
+    );
     // A folder lists only its own photos; subfolders are opened separately.
-    let direct = f.library.photos(Some(id)).unwrap();
+    let direct = f
+        .library
+        .photos(&Query {
+            folder_id: Some(id),
+            ..Query::default()
+        })
+        .unwrap();
     assert_eq!(direct.len(), 1);
     assert_eq!(direct[0].name, "a.jpg");
     assert_eq!(folders[0].cover, direct[0].thumb);
@@ -175,7 +191,7 @@ fn reads_exif_date_and_orientation() {
     let f = Fixture::new();
     write_exif_jpeg(&f.root.join("phone.jpg"));
     f.start();
-    let photo = &f.library.photos(None).unwrap()[0];
+    let photo = &f.library.photos(&Query::default()).unwrap()[0];
     assert_eq!(photo.date, "2024-05-06T07:08:09");
     assert_eq!((photo.width, photo.height), (Some(400), Some(640)));
     let thumb = image::open(photo.thumb.as_ref().unwrap()).unwrap();
@@ -189,7 +205,7 @@ fn keeps_transparency_and_small_sizes() {
         .save(f.root.join("icon.png"))
         .unwrap();
     f.start();
-    let photo = &f.library.photos(None).unwrap()[0];
+    let photo = &f.library.photos(&Query::default()).unwrap()[0];
     let thumb = image::open(photo.thumb.as_ref().unwrap()).unwrap();
     assert_eq!((thumb.width(), thumb.height()), (50, 40));
     assert_eq!(thumb.to_rgba8().get_pixel(0, 0).0[3], 100);
@@ -237,12 +253,12 @@ fn editing_in_place_keeps_identity_and_refreshes_the_thumbnail() {
     let a = f.photo("a.jpg", 1);
     touch(&a, 1);
     let (root, _) = f.start();
-    let before = f.library.photos(None).unwrap().remove(0);
+    let before = f.library.photos(&Query::default()).unwrap().remove(0);
     f.photo("a.jpg", 250);
     touch(&a, 2);
     let summary = f.scan(root);
     assert_eq!((summary.changed, summary.added), (1, 0));
-    let after = f.library.photos(None).unwrap().remove(0);
+    let after = f.library.photos(&Query::default()).unwrap().remove(0);
     assert_eq!(before.id, after.id);
     assert_ne!(before.thumb, after.thumb);
     assert!(!before.thumb.unwrap().exists());
@@ -318,7 +334,7 @@ fn corrupt_photo_is_reported_and_does_not_stop_the_scan() {
     fs::write(f.root.join("bad.jpg"), b"not an image").unwrap();
     let (_, summary) = f.start();
     assert_eq!((summary.added, summary.failed), (2, 1));
-    let photos = f.library.photos(None).unwrap();
+    let photos = f.library.photos(&Query::default()).unwrap();
     let bad = photos.iter().find(|p| p.name == "bad.jpg").unwrap();
     assert!(bad.thumb.is_none() && bad.thumb_error.is_some());
 }
@@ -328,7 +344,13 @@ fn deleted_thumbnail_cache_is_rebuilt() {
     let f = Fixture::new();
     f.photo("a.jpg", 1);
     let (root, _) = f.start();
-    let thumb = f.library.photos(None).unwrap().remove(0).thumb.unwrap();
+    let thumb = f
+        .library
+        .photos(&Query::default())
+        .unwrap()
+        .remove(0)
+        .thumb
+        .unwrap();
     fs::remove_file(&thumb).unwrap();
     f.scan(root);
     assert!(thumb.exists());
@@ -347,7 +369,7 @@ fn overlapping_roots_do_not_duplicate_photos() {
     let (root, summary) = f.start();
     assert_eq!(summary.added, 0);
     assert_eq!(f.id_of("a.jpg"), id);
-    let folders = f.library.folders().unwrap();
+    let folders = f.library.folders(&Filter::default()).unwrap();
     assert_eq!(folders.iter().filter(|x| x.is_root).count(), 1);
     assert!(
         folders
@@ -373,8 +395,8 @@ fn removing_a_root_leaves_photo_files_alone() {
     let (root, _) = f.start();
     f.library.remove_root(root).unwrap();
     assert!(a.exists());
-    assert!(f.library.photos(None).unwrap().is_empty());
-    assert!(f.library.folders().unwrap().is_empty());
+    assert!(f.library.photos(&Query::default()).unwrap().is_empty());
+    assert!(f.library.folders(&Filter::default()).unwrap().is_empty());
 }
 
 #[test]
@@ -385,7 +407,7 @@ fn does_not_index_its_own_thumbnails() {
     let id = library.add_root(&f.root).unwrap();
     scan(&library, id, &|_| {}).unwrap();
     assert_eq!(scan(&library, id, &|_| {}).unwrap(), Summary::default());
-    assert_eq!(library.photos(None).unwrap().len(), 1);
+    assert_eq!(library.photos(&Query::default()).unwrap().len(), 1);
 }
 
 #[test]
@@ -412,7 +434,7 @@ fn dates_are_known_before_thumbnails_appear() {
     let checked = AtomicUsize::new(0);
     scan(&f.library, id, &|progress| {
         if progress.stage == Stage::Thumbnails {
-            let photos = f.library.photos(None).unwrap();
+            let photos = f.library.photos(&Query::default()).unwrap();
             assert_eq!(photos[0].date, "2024-05-06T07:08:09");
             checked.fetch_add(1, Ordering::Relaxed);
         }
@@ -431,7 +453,7 @@ fn photos_are_sorted_by_folder_then_name() {
         f.photo(name, shade as u8);
     }
     f.start();
-    let photos = f.library.photos(None).unwrap();
+    let photos = f.library.photos(&Query::default()).unwrap();
     let names: Vec<_> = photos.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(names, ["IMG_9.jpg", "img_10.jpg", "b.jpg", "a.jpg"]);
 }
@@ -477,7 +499,7 @@ fn adding_a_folder_again_reuses_its_thumbnails() {
     let f = Fixture::new();
     write_exif_jpeg(&f.root.join("phone.jpg"));
     let (root, _) = f.start();
-    let before = f.library.photos(None).unwrap().remove(0);
+    let before = f.library.photos(&Query::default()).unwrap().remove(0);
     let thumb = before.thumb.unwrap();
     // A name from an older version, with contents only this test would write.
     let hash = thumb.file_stem().unwrap().to_str().unwrap();
@@ -487,7 +509,7 @@ fn adding_a_folder_again_reuses_its_thumbnails() {
 
     f.library.remove_root(root).unwrap();
     f.start();
-    let after = f.library.photos(None).unwrap().remove(0);
+    let after = f.library.photos(&Query::default()).unwrap().remove(0);
     assert_eq!(after.thumb.unwrap(), old_name);
     assert_eq!(fs::read_to_string(&old_name).unwrap(), "kept");
     assert_eq!((after.width, after.height), (Some(400), Some(640)));
@@ -503,7 +525,7 @@ fn editing_one_copy_keeps_the_thumbnail_the_other_still_uses() {
     f.photo("a.jpg", 250);
     touch(&a, 5);
     f.scan(root);
-    let photos = f.library.photos(None).unwrap();
+    let photos = f.library.photos(&Query::default()).unwrap();
     assert_ne!(photos[0].thumb, photos[1].thumb);
     assert!(photos.iter().all(|p| p.thumb.as_ref().unwrap().exists()));
 }
@@ -517,7 +539,7 @@ fn reads_webp_with_and_without_transparency() {
         .unwrap();
     assert_eq!(f.start().1.failed, 0);
     let pixel = |name: &str| {
-        let photos = f.library.photos(None).unwrap();
+        let photos = f.library.photos(&Query::default()).unwrap();
         let photo = photos.iter().find(|p| p.name == name).unwrap();
         assert_eq!((photo.width, photo.height), (Some(640), Some(400)));
         let thumb = image::open(photo.thumb.as_ref().unwrap()).unwrap();
@@ -530,8 +552,8 @@ fn reads_webp_with_and_without_transparency() {
 
 /// Tag names on a photo, found by its file name, or on a folder, by its path.
 fn tags_on(f: &Fixture, name: &str) -> Vec<String> {
-    let photos = f.library.photos(None).unwrap();
-    let folders = f.library.folders().unwrap();
+    let photos = f.library.photos(&Query::default()).unwrap();
+    let folders = f.library.folders(&Filter::default()).unwrap();
     let ids = photos
         .iter()
         .find(|p| p.name == name)
@@ -558,7 +580,7 @@ fn photo_target(f: &Fixture, names: &[&str]) -> Targets {
 
 fn folder_target(f: &Fixture, name: &str) -> Targets {
     let path = f.root.join(name);
-    let folders = f.library.folders().unwrap();
+    let folders = f.library.folders(&Filter::default()).unwrap();
     let folder = folders.iter().find(|x| Path::new(&x.path) == path).unwrap();
     Targets {
         folder_ids: vec![folder.id],
@@ -625,8 +647,8 @@ fn tags_survive_removing_and_adding_a_folder_again() {
         .unwrap();
 
     f.library.remove_root(root).unwrap();
-    assert!(f.library.folders().unwrap().is_empty());
-    assert!(f.library.photos(None).unwrap().is_empty());
+    assert!(f.library.folders(&Filter::default()).unwrap().is_empty());
+    assert!(f.library.photos(&Query::default()).unwrap().is_empty());
     assert!(f.library.tags().unwrap().iter().all(|t| t.uses == 0));
 
     // Even when only the subfolder comes back, and the rest later.
@@ -638,7 +660,7 @@ fn tags_survive_removing_and_adding_a_folder_again() {
     assert_eq!((summary.returned, summary.added), (1, 0));
     assert_eq!(f.names(), ["a.jpg", "b.jpg"]);
     assert_eq!(tags_on(&f, "Trip"), ["2024"]);
-    assert_eq!(f.library.folders().unwrap().len(), 2);
+    assert_eq!(f.library.folders(&Filter::default()).unwrap().len(), 2);
 }
 
 #[test]
@@ -726,4 +748,140 @@ fn moving_photos_into_an_existing_folder_leaves_its_tags_alone() {
     f.scan(root);
     assert_eq!(tags_on(&f, "a.jpg"), ["beach"]);
     assert!(tags_on(&f, "All").is_empty());
+}
+
+fn found(f: &Fixture, query: &Query) -> Vec<String> {
+    let photos = f.library.photos(query).unwrap();
+    photos.into_iter().map(|p| p.name).collect()
+}
+
+#[test]
+fn filters_by_any_or_all_tags_through_subfolders() {
+    let f = Fixture::new();
+    for (i, name) in ["a.jpg", "b.jpg", "Trip/c.jpg", "Trip/Day/d.jpg"]
+        .iter()
+        .enumerate()
+    {
+        f.photo(name, 60 * i as u8);
+    }
+    let (root, _) = f.start();
+    f.library
+        .add_tag(&photo_target(&f, &["a.jpg", "c.jpg", "d.jpg"]), "beach")
+        .unwrap();
+    f.library
+        .add_tag(&photo_target(&f, &["b.jpg", "d.jpg"]), "2024")
+        .unwrap();
+    let tag = |name: &str| {
+        f.library
+            .tags()
+            .unwrap()
+            .iter()
+            .find(|t| t.name == name)
+            .unwrap()
+            .id
+    };
+    let (beach, year) = (tag("beach"), tag("2024"));
+    let query = |folder_id, tag_ids: &[i64], match_all| Query {
+        folder_id,
+        filter: Filter {
+            tag_ids: tag_ids.to_vec(),
+            match_all,
+        },
+        ..Query::default()
+    };
+    let trip = folder_target(&f, "Trip").folder_ids[0];
+    assert_eq!(
+        found(&f, &query(None, &[beach], true)),
+        ["a.jpg", "c.jpg", "d.jpg"]
+    );
+    assert_eq!(found(&f, &query(None, &[beach, year], true)), ["d.jpg"]);
+    assert_eq!(
+        found(&f, &query(Some(root), &[beach, year], false)).len(),
+        4
+    );
+    assert_eq!(
+        found(&f, &query(Some(trip), &[beach], true)),
+        ["c.jpg", "d.jpg"]
+    );
+    assert_eq!(
+        found(&f, &query(Some(trip), &[], true)),
+        ["c.jpg"],
+        "no filter, no subfolders"
+    );
+    assert!(found(&f, &query(None, &[beach, 999], true)).is_empty());
+    let kept = Query {
+        keep: vec![f.id_of("b.jpg")],
+        ..query(None, &[beach], true)
+    };
+    assert_eq!(found(&f, &kept), ["a.jpg", "b.jpg", "c.jpg", "d.jpg"]);
+
+    let filter = Filter {
+        tag_ids: vec![beach],
+        match_all: true,
+    };
+    let folders = f.library.folders(&filter).unwrap();
+    let counts: Vec<_> = folders
+        .iter()
+        .map(|x| (x.photo_count, x.match_count))
+        .collect();
+    assert_eq!(counts, [(2, 1), (1, 1), (1, 1)]);
+    let folders = f.library.folders(&Filter::default()).unwrap();
+    assert!(folders.iter().all(|x| x.match_count == 0));
+}
+
+#[test]
+fn sorts_by_name_or_date_both_ways() {
+    let f = Fixture::new();
+    for (name, seconds) in [("2.jpg", 30), ("10.jpg", 10), ("1.jpg", 20)] {
+        touch(&f.photo(name, 100 + seconds as u8 * 4), seconds);
+    }
+    f.start();
+    let sorted = |sort| {
+        found(
+            &f,
+            &Query {
+                sort,
+                ..Query::default()
+            },
+        )
+    };
+    assert_eq!(sorted(Sort::Name), ["1.jpg", "2.jpg", "10.jpg"]);
+    assert_eq!(sorted(Sort::NameDescending), ["10.jpg", "2.jpg", "1.jpg"]);
+    assert_eq!(sorted(Sort::Newest), ["2.jpg", "1.jpg", "10.jpg"]);
+    assert_eq!(sorted(Sort::Oldest), ["10.jpg", "1.jpg", "2.jpg"]);
+}
+
+#[test]
+fn tags_only_count_what_is_still_there() {
+    let f = Fixture::new();
+    let a = f.photo("Trip/a.jpg", 1);
+    f.photo("b.jpg", 200);
+    let (root, _) = f.start();
+    f.library
+        .add_tag(&photo_target(&f, &["a.jpg"]), "beach")
+        .unwrap();
+    f.library
+        .add_tag(&folder_target(&f, "Trip"), "japan")
+        .unwrap();
+    let uses = || -> Vec<_> {
+        let tags = f.library.tags().unwrap();
+        tags.into_iter().map(|t| (t.name, t.uses)).collect()
+    };
+    let counts = |n| [("beach".to_string(), n), ("japan".to_string(), n)];
+    assert_eq!(uses(), counts(1));
+
+    // Gone from disk: the tags are kept, but there is nothing to show.
+    let away = f.root.with_file_name("a.jpg");
+    fs::rename(&a, &away).unwrap();
+    fs::remove_dir(f.root.join("Trip")).unwrap();
+    f.scan(root);
+    assert_eq!(uses(), counts(0));
+    assert_eq!(f.library.folders(&Filter::default()).unwrap().len(), 1);
+
+    fs::create_dir(f.root.join("Trip")).unwrap();
+    fs::rename(&away, &a).unwrap();
+    f.scan(root);
+    assert_eq!(uses(), counts(1));
+    assert_eq!(tags_on(&f, "a.jpg"), ["beach"]);
+    assert_eq!(tags_on(&f, "Trip"), ["japan"]);
 }

@@ -150,6 +150,83 @@ button:disabled {
   background: var(--hover);
 }
 
+.folder[data-empty] {
+  color: var(--muted);
+}
+
+.tag-filter {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 45%;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.tag-filter-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 28px;
+  padding: 0 4px 0 10px;
+}
+
+.tag-filter h2 {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.tag-filter-head button {
+  padding: 2px 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.tag-filter-head button[aria-pressed="true"] {
+  color: var(--text);
+  background: var(--selected);
+}
+
+.tag-filter ul {
+  overflow-y: auto;
+}
+
+.tag-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 28px;
+  padding: 0 8px 0 10px;
+  border-radius: 6px;
+}
+
+.tag-row input {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--text);
+}
+
+.tag-row input:focus-visible {
+  outline-offset: 2px;
+}
+
+.tag-row input + span {
+  flex: 1;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tag-row:hover {
+  background: var(--hover);
+}
+
 .add-folder {
   margin-top: 8px;
   padding: 7px;
@@ -187,8 +264,18 @@ h1 {
 
 .crumb,
 .summary {
-  flex: none;
   color: var(--muted);
+}
+
+.crumb {
+  flex: none;
+}
+
+.summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .crumb {
@@ -381,6 +468,16 @@ progress {
 .header-actions button {
   margin: -4px 0;
   padding: 4px 10px;
+}
+
+.header-actions select {
+  margin: -4px 0;
+  padding: 4px 6px;
+  font: inherit;
+  color: inherit;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
 }
 
 .header-actions button:hover {

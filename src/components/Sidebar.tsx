@@ -1,5 +1,7 @@
 import { useState } from "react";
+import type { Filter, Tag } from "../api";
 import type { FolderNode } from "../folders";
+import { TagFilter } from "./TagFilter";
 
 interface Props {
   tree: FolderNode[];
@@ -10,12 +12,22 @@ interface Props {
   onRescan: (id: number) => void;
   onRemove: (folder: FolderNode) => void;
   onTag: (id: number) => void;
+  tags: Tag[];
+  filter: Filter;
+  onFilter: (filter: Filter) => void;
 }
 
 export function Sidebar(props: Props) {
   const { tree, selected, busy, onSelect, onAdd, onRescan, onRemove, onTag } = props;
+  const { tags, filter, onFilter } = props;
+  const filtering = filter.tagIds.length > 0;
   const [collapsed, setCollapsed] = useState<ReadonlySet<number>>(new Set());
-  const total = tree.reduce((sum, node) => sum + node.total, 0);
+  /** What opening the folder shows: its photos, or what matches the filter. */
+  const count = (node: FolderNode) => (filtering ? node.matches : node.total);
+  const total = tree.reduce(
+    (sum, node) => sum + count(node) + Number(filtering && node.isMatch),
+    0,
+  );
 
   const toggle = (id: number) => {
     const next = new Set(collapsed);
@@ -30,6 +42,7 @@ export function Sidebar(props: Props) {
         <div
           className="folder"
           data-selected={selected === node.id || undefined}
+          data-empty={(filtering && !node.isMatch && node.matches === 0) || undefined}
           style={{ paddingLeft: depth * 14 }}
           onContextMenu={(event) => {
             event.preventDefault();
@@ -58,7 +71,7 @@ export function Sidebar(props: Props) {
           >
             {node.name}
           </button>
-          <span className="count">{node.total.toLocaleString()}</span>
+          <span className="count">{count(node).toLocaleString()}</span>
         </div>
         {selected === node.id && node.isRoot && (
           <div className="folder-actions">
@@ -91,6 +104,7 @@ export function Sidebar(props: Props) {
         <span className="count">{total.toLocaleString()}</span>
       </div>
       <ul className="tree">{tree.map((node) => renderNode(node, 0))}</ul>
+      <TagFilter tags={tags} filter={filter} onChange={onFilter} />
       <button className="add-folder" disabled={busy} onClick={onAdd}>
         Add folder
       </button>

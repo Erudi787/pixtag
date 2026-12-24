@@ -6,7 +6,7 @@ mod natural;
 mod scan;
 mod tags;
 
-use library::{Folder, Library, Photo, PhotoDetails};
+use library::{Filter, Folder, Library, Photo, PhotoDetails, Query};
 use scan::{Progress, Summary};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -37,16 +37,16 @@ async fn run_on_library<T: Send + 'static>(
 }
 
 #[tauri::command]
-async fn list_folders(state: State<'_, LibraryState>) -> CommandResult<Vec<Folder>> {
-    run_on_library(state, |library| library.folders()).await
+async fn list_folders(
+    state: State<'_, LibraryState>,
+    filter: Filter,
+) -> CommandResult<Vec<Folder>> {
+    run_on_library(state, move |library| library.folders(&filter)).await
 }
 
 #[tauri::command]
-async fn list_photos(
-    state: State<'_, LibraryState>,
-    folder_id: Option<i64>,
-) -> CommandResult<Vec<Photo>> {
-    run_on_library(state, move |library| library.photos(folder_id)).await
+async fn list_photos(state: State<'_, LibraryState>, query: Query) -> CommandResult<Vec<Photo>> {
+    run_on_library(state, move |library| library.photos(&query)).await
 }
 
 #[tauri::command]

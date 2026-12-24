@@ -1,4 +1,4 @@
-import type { Folder, ScanSummary } from "./api";
+import type { Filter, Folder, ScanSummary } from "./api";
 
 export interface FolderNode {
   id: number;
@@ -7,6 +7,10 @@ export interface FolderNode {
   isRoot: boolean;
   /** Photos inside, including subfolders. */
   total: number;
+  /** Photos and folders inside that match the filter, including subfolders. */
+  matches: number;
+  /** Whether the folder itself matches the filter. */
+  isMatch: boolean;
   /** Thumbnail to represent the folder, from a subfolder if need be. */
   cover: string | null;
   tagIds: number[];
@@ -17,8 +21,8 @@ export function folderName(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 }
 
-/** Nests folders under their parents, dropping subfolders with no photos left. */
-export function buildTree(folders: Folder[]): FolderNode[] {
+/** Nests folders under their parents. */
+export function buildTree(folders: Folder[], filter: Filter): FolderNode[] {
   const byParent = new Map<number | null, Folder[]>();
   for (const folder of folders) {
     const siblings = byParent.get(folder.parentId);
@@ -26,22 +30,36 @@ export function buildTree(folders: Folder[]): FolderNode[] {
     else byParent.set(folder.parentId, [folder]);
   }
   const build = (parentId: number | null): FolderNode[] =>
-    (byParent.get(parentId) ?? [])
-      .map((folder) => {
-        const children = build(folder.id);
-        return {
-          id: folder.id,
-          name: folderName(folder.path),
-          path: folder.path,
-          isRoot: folder.isRoot,
-          total: children.reduce((sum, child) => sum + child.total, folder.photoCount),
-          cover: folder.cover ?? children.find((child) => child.cover)?.cover ?? null,
-          tagIds: folder.tagIds,
-          children,
-        };
-      })
-      .filter((node) => node.isRoot || node.total > 0);
+    (byParent.get(parentId) ?? []).map((folder) => {
+      const children = build(folder.id);
+      return {
+        id: folder.id,
+        name: folderName(folder.path),
+        path: folder.path,
+        isRoot: folder.isRoot,
+        total: children.reduce((sum, child) => sum + child.total, folder.photoCount),
+        matches: children.reduce(
+          (sum, child) => sum + child.matches + Number(child.isMatch),
+          folder.matchCount,
+        ),
+        isMatch: matches(filter, folder.tagIds),
+        cover: folder.cover ?? children.find((child) => child.cover)?.cover ?? null,
+        tagIds: folder.tagIds,
+        children,
+      };
+    });
   return build(null);
+}
+
+function matches({ tagIds, matchAll }: Filter, own: number[]): boolean {
+  if (tagIds.length === 0) return false;
+  const has = (id: number) => own.includes(id);
+  return matchAll ? tagIds.every(has) : tagIds.some(has);
+}
+
+/** These folders and every folder inside them, in tree order. */
+export function flatten(nodes: FolderNode[]): FolderNode[] {
+  return nodes.flatMap((node) => [node, ...flatten(node.children)]);
 }
 
 /** The folder with this id, preceded by the folders it is inside. */

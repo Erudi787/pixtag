@@ -4,8 +4,8 @@ use crate::db;
 use crate::image_file::{self, Camera};
 use crate::tags::tag_ids;
 use anyhow::{Context, Result, bail};
-use rusqlite::{Connection, OptionalExtension, params};
-use serde::Serialize;
+use rusqlite::{Connection, OptionalExtension, named_params, params};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -23,11 +23,72 @@ const DATE: &str = "coalesce(taken_at, strftime('%Y-%m-%dT%H:%M:%S',
 pub const DISPLAY_ORDER: &str = "ORDER BY
     (SELECT path FROM folders WHERE id = folder_id) COLLATE NATURAL_ORDER, name COLLATE NATURAL_ORDER, id";
 
-/// Ids of folders in the library, as `active`. Removed folders keep their rows,
-/// without a root above them, so that adding them again brings back their tags.
-pub const ACTIVE_FOLDERS: &str = "WITH RECURSIVE active(id) AS (
+/// Ids of photos that have at least `:needed` of the tags in `:tags`.
+const MATCHING: &str = "SELECT photo_id FROM photo_tags
+    WHERE tag_id IN (SELECT value FROM json_each(:tags))
+    GROUP BY photo_id HAVING count(*) >= :needed";
+
+/// Shows only what has these tags, or everything when there are none.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Filter {
+    pub tag_ids: Vec<i64>,
+    /// Whether every tag is needed, rather than any of them.
+    pub match_all: bool,
+}
+
+impl Filter {
+    /// How many of the tags a photo needs. Zero without a filter.
+    fn needed(&self) -> i64 {
+        let count = self.tag_ids.len() as i64;
+        if self.match_all { count } else { count.min(1) }
+    }
+}
+
+#[derive(Deserialize, Default, Clone, Copy)]
+#[serde(rename_all = "camelCase")]
+pub enum Sort {
+    #[default]
+    Name,
+    NameDescending,
+    Newest,
+    Oldest,
+}
+
+impl Sort {
+    fn order(self) -> String {
+        match self {
+            Sort::Name => DISPLAY_ORDER.to_string(),
+            Sort::NameDescending => "ORDER BY
+                (SELECT path FROM folders WHERE id = folder_id) COLLATE NATURAL_ORDER DESC,
+                name COLLATE NATURAL_ORDER DESC, id DESC"
+                .to_string(),
+            Sort::Newest => format!("ORDER BY {DATE} DESC, name COLLATE NATURAL_ORDER, id"),
+            Sort::Oldest => format!("ORDER BY {DATE}, name COLLATE NATURAL_ORDER, id"),
+        }
+    }
+}
+
+/// Which photos to list.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Query {
+    /// The open folder, or `None` for the whole library.
+    pub folder_id: Option<i64>,
+    pub filter: Filter,
+    pub sort: Sort,
+    /// Photos to list even if they no longer match the filter.
+    pub keep: Vec<i64>,
+}
+
+/// Ids of folders to show, as `shown`: the ones added to the library, and those
+/// with photos somewhere inside. Folders that were removed or deleted keep their
+/// rows, so that their tags are back if they return.
+pub const SHOWN_FOLDERS: &str = "WITH RECURSIVE shown(id) AS (
     SELECT id FROM folders WHERE is_root = 1
-    UNION SELECT f.id FROM folders f JOIN active ON f.parent_id = active.id)";
+    UNION SELECT folder_id FROM photos WHERE missing = 0
+    UNION SELECT f.parent_id FROM folders f JOIN shown ON f.id = shown.id
+        WHERE f.parent_id IS NOT NULL)";
 
 pub struct Library {
     conn: Mutex<Connection>,
@@ -47,6 +108,8 @@ pub struct Folder {
     pub is_root: bool,
     /// Photos directly inside, not counting subfolders.
     pub photo_count: i64,
+    /// How many of those match the filter.
+    pub match_count: i64,
     /// Thumbnail of the first photo directly inside.
     pub cover: Option<PathBuf>,
     pub tag_ids: Vec<i64>,
@@ -189,34 +252,39 @@ impl Library {
         Ok(thumbs)
     }
 
-    pub fn folders(&self) -> Result<Vec<Folder>> {
+    pub fn folders(&self, filter: &Filter) -> Result<Vec<Folder>> {
         let conn = self.conn();
         let mut tag_ids = tag_ids(&conn, "folder_tags", "folder_id")?;
         let folders = conn
             .prepare(&format!(
-                "{ACTIVE_FOLDERS}
+                "{SHOWN_FOLDERS}
                  SELECT f.id, f.parent_id, f.path, f.is_root, count(p.id),
                      (SELECT thumb FROM photos
                       WHERE folder_id = f.id AND missing = 0 AND thumb IS NOT NULL
-                      ORDER BY name COLLATE NATURAL_ORDER LIMIT 1)
+                      ORDER BY name COLLATE NATURAL_ORDER LIMIT 1),
+                     count(p.id) FILTER (WHERE p.id IN ({MATCHING}))
                  FROM folders f LEFT JOIN photos p ON p.folder_id = f.id AND p.missing = 0
-                 WHERE f.id IN (SELECT id FROM active)
+                 WHERE f.id IN (SELECT id FROM shown)
                  GROUP BY f.id ORDER BY f.path COLLATE NATURAL_ORDER"
             ))?
-            .query_map([], |r| {
-                let id = r.get(0)?;
-                Ok(Folder {
-                    id,
-                    tag_ids: tag_ids.remove(&id).unwrap_or_default(),
-                    parent_id: r.get(1)?,
-                    path: r.get(2)?,
-                    is_root: r.get(3)?,
-                    photo_count: r.get(4)?,
-                    cover: r
-                        .get::<_, Option<String>>(5)?
-                        .map(|name| self.thumbs_dir.join(name)),
-                })
-            })?
+            .query_map(
+                named_params! {":tags": json(&filter.tag_ids)?, ":needed": filter.needed()},
+                |r| {
+                    let id = r.get(0)?;
+                    Ok(Folder {
+                        id,
+                        tag_ids: tag_ids.remove(&id).unwrap_or_default(),
+                        parent_id: r.get(1)?,
+                        path: r.get(2)?,
+                        is_root: r.get(3)?,
+                        photo_count: r.get(4)?,
+                        match_count: r.get(6)?,
+                        cover: r
+                            .get::<_, Option<String>>(5)?
+                            .map(|name| self.thumbs_dir.join(name)),
+                    })
+                },
+            )?
             .collect::<rusqlite::Result<_>>()?;
         Ok(folders)
     }
@@ -245,37 +313,56 @@ impl Library {
         })
     }
 
-    /// Photos directly inside a folder, or every photo for `None`.
-    pub fn photos(&self, folder_id: Option<i64>) -> Result<Vec<Photo>> {
+    /// Photos directly inside the open folder. With a filter, also those in its
+    /// subfolders.
+    pub fn photos(&self, query: &Query) -> Result<Vec<Photo>> {
         let conn = self.conn();
         let mut tag_ids = tag_ids(&conn, "photo_tags", "photo_id")?;
         let photos = conn
             .prepare(&format!(
-                "SELECT id, name, path, width, height, {DATE}, thumb, thumb_error, file_hash
+                "{SUBTREE}
+                 SELECT id, name, path, width, height, {DATE}, thumb, thumb_error, file_hash
                  FROM photos
-                 WHERE missing = 0 AND (?1 IS NULL OR folder_id = ?1)
-                 {DISPLAY_ORDER}"
+                 WHERE missing = 0 AND CASE WHEN :needed = 0
+                     THEN ?1 IS NULL OR folder_id = ?1
+                     ELSE (?1 IS NULL OR folder_id IN (SELECT id FROM sub))
+                         AND (id IN ({MATCHING}) OR id IN (SELECT value FROM json_each(:keep)))
+                     END
+                 {}",
+                query.sort.order()
             ))?
-            .query_map([folder_id], |r| {
-                let id = r.get(0)?;
-                Ok(Photo {
-                    id,
-                    tag_ids: tag_ids.remove(&id).unwrap_or_default(),
-                    name: r.get(1)?,
-                    path: r.get(2)?,
-                    width: r.get(3)?,
-                    height: r.get(4)?,
-                    date: r.get::<_, Option<String>>(5)?.unwrap_or_default(),
-                    thumb: r
-                        .get::<_, Option<String>>(6)?
-                        .map(|name| self.thumbs_dir.join(name)),
-                    thumb_error: r.get(7)?,
-                    hash: r.get(8)?,
-                })
-            })?
+            .query_map(
+                named_params! {
+                    "?1": query.folder_id,
+                    ":needed": query.filter.needed(),
+                    ":tags": json(&query.filter.tag_ids)?,
+                    ":keep": json(&query.keep)?,
+                },
+                |r| {
+                    let id = r.get(0)?;
+                    Ok(Photo {
+                        id,
+                        tag_ids: tag_ids.remove(&id).unwrap_or_default(),
+                        name: r.get(1)?,
+                        path: r.get(2)?,
+                        width: r.get(3)?,
+                        height: r.get(4)?,
+                        date: r.get::<_, Option<String>>(5)?.unwrap_or_default(),
+                        thumb: r
+                            .get::<_, Option<String>>(6)?
+                            .map(|name| self.thumbs_dir.join(name)),
+                        thumb_error: r.get(7)?,
+                        hash: r.get(8)?,
+                    })
+                },
+            )?
             .collect::<rusqlite::Result<_>>()?;
         Ok(photos)
     }
+}
+
+fn json(ids: &[i64]) -> Result<String> {
+    Ok(serde_json::to_string(ids)?)
 }
 
 fn roots(conn: &Connection) -> Result<Vec<(i64, PathBuf)>> {

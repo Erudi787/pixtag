@@ -9,6 +9,8 @@ export interface Folder {
   isRoot: boolean;
   /** Photos directly inside, not counting subfolders. */
   photoCount: number;
+  /** How many of those match the filter. */
+  matchCount: number;
   /** Thumbnail of the first photo directly inside. */
   cover: string | null;
   tagIds: number[];
@@ -33,6 +35,24 @@ export interface Tag {
   name: string;
   /** How many photos and folders in the library have it. */
   uses: number;
+}
+
+/** Shows only what has these tags, or everything when there are none. */
+export interface Filter {
+  tagIds: number[];
+  /** Whether every tag is needed, rather than any of them. */
+  matchAll: boolean;
+}
+
+export type Sort = "name" | "nameDescending" | "newest" | "oldest";
+
+/** Which photos to list. With a filter, subfolders are included. */
+export interface Query {
+  folderId: number | null;
+  filter: Filter;
+  sort: Sort;
+  /** Photos to list even if they no longer match the filter. */
+  keep: number[];
 }
 
 /** What to tag. */
@@ -71,8 +91,8 @@ export interface ScanSummary {
 }
 
 export const api = {
-  listFolders: () => invoke<Folder[]>("list_folders"),
-  listPhotos: (folderId: number | null) => invoke<Photo[]>("list_photos", { folderId }),
+  listFolders: (filter: Filter) => invoke<Folder[]>("list_folders", { filter }),
+  listPhotos: (query: Query) => invoke<Photo[]>("list_photos", { query }),
   photoDetails: (id: number) => invoke<PhotoDetails>("photo_details", { id }),
   listTags: () => invoke<Tag[]>("list_tags"),
   addTag: (targets: Targets, name: string) => invoke<void>("add_tag", { targets, name }),

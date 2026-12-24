@@ -1,7 +1,7 @@
 //! Tags on photos and folders. A folder's tags belong to the folder itself and
 //! do not apply to the photos inside.
 
-use crate::library::{ACTIVE_FOLDERS, Library};
+use crate::library::{Library, SHOWN_FOLDERS};
 use anyhow::{Result, bail};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -31,12 +31,12 @@ impl Library {
         let conn = self.conn();
         let tags = conn
             .prepare(&format!(
-                "{ACTIVE_FOLDERS}
+                "{SHOWN_FOLDERS}
                  SELECT id, name,
                      (SELECT count(*) FROM photo_tags JOIN photos p ON p.id = photo_id
                       WHERE tag_id = tags.id AND p.missing = 0)
                      + (SELECT count(*) FROM folder_tags
-                        WHERE tag_id = tags.id AND folder_id IN (SELECT id FROM active))
+                        WHERE tag_id = tags.id AND folder_id IN (SELECT id FROM shown))
                  FROM tags ORDER BY name COLLATE NATURAL_ORDER"
             ))?
             .query_map([], |r| {

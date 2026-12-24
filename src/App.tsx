@@ -1,24 +1,57 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { confirm, open } from "@tauri-apps/plugin-dialog";
-import { api, type Folder, type Photo, type ScanProgress, type Tag } from "./api";
+import {
+  api,
+  type Folder,
+  type Photo,
+  type ScanProgress,
+  type Tag,
+  type Filter,
+  type Sort,
+} from "./api";
 import { PhotoGrid } from "./components/PhotoGrid";
 import { Sidebar } from "./components/Sidebar";
 import { TagEditor } from "./components/TagEditor";
 import { Viewer } from "./components/Viewer";
-import { buildTree, describeScan, folderName, pathTo, plural, type FolderNode } from "./folders";
+import {
+  buildTree,
+  describeScan,
+  flatten,
+  folderName,
+  pathTo,
+  plural,
+  type FolderNode,
+} from "./folders";
 import { folderKey, photoKey, toTargets, type Selection } from "./selection";
 
 const REFRESH_MS = 1000;
 const NOTHING: Selection = new Set();
+const NO_FILTER: Filter = { tagIds: [], matchAll: true };
+const SORT_KEY = "sort";
+const SORTS: Record<Sort, string> = {
+  name: "Name, A to Z",
+  nameDescending: "Name, Z to A",
+  newest: "Newest first",
+  oldest: "Oldest first",
+};
+
+function savedSort(): Sort {
+  const saved = localStorage.getItem(SORT_KEY);
+  return saved && saved in SORTS ? (saved as Sort) : "name";
+}
 
 export default function App() {
   const [folders, setFolders] = useState<Folder[] | null>(null);
-  // Remembers whose photos these are, so a newly opened folder never shows old ones.
-  const [loaded, setLoaded] = useState<{ folderId: number | null; photos: Photo[] } | null>(null);
+  // Remembers which view these are for, so a newly opened folder never shows old ones.
+  const [loaded, setLoaded] = useState<{ view: string; photos: Photo[] } | null>(null);
   const [tags, setTags] = useState<Tag[]>([]);
   /** The open folder. */
   const [selected, setSelected] = useState<number | null>(null);
+  const [filter, setFilter] = useState<Filter>(NO_FILTER);
+  const [sort, setSort] = useState<Sort>(savedSort);
+  /** Keys of what stays listed for now, though its new tags may not match the filter. */
+  const [keep, setKeep] = useState<string[]>([]);
   const [selection, setSelection] = useState<Selection>(NOTHING);
   /** Keys of what the tag editor is open for. */
   const [tagging, setTagging] = useState<string[] | null>(null);
@@ -34,14 +67,23 @@ export default function App() {
   const lastRefresh = useRef(0);
   const refresh = useCallback(() => setVersion((v) => v + 1), []);
 
+  const filtering = filter.tagIds.length > 0;
+  const view = JSON.stringify([selected, filter, sort]);
+
   useEffect(() => {
     let stale = false;
-    Promise.all([api.listFolders(), api.listPhotos(selected), api.listTags()])
+    const query = { folderId: selected, filter, sort, keep: toTargets(keep).photoIds };
+    Promise.all([api.listFolders(filter), api.listPhotos(query), api.listTags()])
       .then(([folders, photos, tags]) => {
         if (stale) return;
         setFolders(folders);
         setTags(tags);
-        setLoaded({ folderId: selected, photos });
+        setLoaded({ view, photos });
+        // A tag is deleted once nothing has it, which must not leave a filter behind.
+        const tagIds = filter.tagIds.filter((id) => tags.some((tag) => tag.id === id));
+        if (keep.length === 0 && tagIds.length < filter.tagIds.length) {
+          setFilter({ ...filter, tagIds });
+        }
       })
       .catch((e) => !stale && setError(String(e)))
       .finally(() => {
@@ -50,7 +92,7 @@ export default function App() {
     return () => {
       stale = true;
     };
-  }, [selected, version]);
+  }, [selected, filter, sort, keep, view, version]);
 
   useEffect(() => {
     const stop = listen<ScanProgress>("scan-progress", ({ payload }) => {
@@ -83,6 +125,24 @@ export default function App() {
   const openFolder = (id: number | null) => {
     setSelected(id);
     setSelection(NOTHING);
+    setKeep([]);
+  };
+
+  const changeFilter = (next: Filter) => {
+    setFilter(next);
+    setSelection(NOTHING);
+    setKeep([]);
+  };
+
+  const changeSort = (next: Sort) => {
+    setSort(next);
+    localStorage.setItem(SORT_KEY, next);
+  };
+
+  /** Opens a folder to see everything in it, even if only the folder is tagged. */
+  const browse = (id: number) => {
+    openFolder(id);
+    changeFilter(NO_FILTER);
   };
 
   const scan = async (id: number) => describeScan(await api.scanFolder(id));
@@ -92,7 +152,7 @@ export default function App() {
       const path = await open({ directory: true, title: "Add a folder of photos" });
       if (!path) return null;
       const id = await api.addFolder(path);
-      openFolder(id);
+      browse(id);
       return scan(id);
     });
 
@@ -108,10 +168,16 @@ export default function App() {
       return `Removed ${folder.name}. Its photo files were not touched.`;
     });
 
-  const tree = useMemo(() => buildTree(folders ?? []), [folders]);
+  const tree = useMemo(() => buildTree(folders ?? [], filter), [folders, filter]);
   const trail = useMemo(() => pathTo(tree, selected), [tree, selected]);
-  const subfolders = trail.at(-1)?.children ?? [];
-  const photos = loaded?.folderId === selected ? loaded.photos : null;
+  const photos = loaded?.view === view ? loaded.photos : null;
+  const subfolders = useMemo(() => {
+    const inside = trail.at(-1)?.children;
+    const shown = filtering
+      ? flatten(inside ?? tree).filter((f) => f.isMatch || keep.includes(folderKey(f.id)))
+      : (inside ?? []);
+    return sort === "nameDescending" ? [...shown].reverse() : shown;
+  }, [tree, trail, filtering, keep, sort]);
 
   // Looked up each time, because a running scan can change the list.
   const viewIndex = (viewing && photos?.findIndex((photo) => photo.id === viewing.id)) ?? -1;
@@ -123,11 +189,9 @@ export default function App() {
 
   // A scan or another folder can take away what was selected.
   const present = useMemo(() => {
-    const items = new Map<string, { name: string; tagIds: number[] }>();
-    for (const folder of trail.at(-1)?.children ?? tree) items.set(folderKey(folder.id), folder);
-    for (const photo of photos ?? []) items.set(photoKey(photo.id), photo);
-    return items;
-  }, [tree, trail, photos]);
+    const keys = subfolders.map((folder) => folderKey(folder.id));
+    return new Set([...keys, ...(photos ?? []).map((photo) => photoKey(photo.id))]);
+  }, [subfolders, photos]);
   const chosen = useMemo(
     () => (selection.size === 0 ? NOTHING : new Set([...selection].filter((k) => present.has(k)))),
     [selection, present],
@@ -162,6 +226,7 @@ export default function App() {
 
   const editor = tagging && describeTargets(tagging, folders ?? [], photos ?? []);
   const folderTags = tagNames(trail.at(-1)?.tagIds ?? []);
+  const filterText = tagNames(filter.tagIds).join(filter.matchAll ? " and " : " or ");
 
   return (
     <>
@@ -175,6 +240,9 @@ export default function App() {
           onRescan={(id) => run(() => scan(id))}
           onRemove={removeFolder}
           onTag={(id) => setTagging([folderKey(id)])}
+          tags={tags}
+          filter={filter}
+          onFilter={changeFilter}
         />
         <main>
           <header>
@@ -189,9 +257,10 @@ export default function App() {
               <span className="summary">
                 {subfolders.length > 0 && `${plural(subfolders.length, "folder")}, `}
                 {plural(photos.length, "photo")}
+                {filtering && ` tagged ${filterText}`}
               </span>
             )}
-            {folderTags.length > 0 && (
+            {!filtering && folderTags.length > 0 && (
               <span className="header-tags" title={folderTags.join(", ")}>
                 {folderTags.join(", ")}
               </span>
@@ -207,23 +276,36 @@ export default function App() {
                     Clear
                   </button>
                 </>
+              ) : filtering ? (
+                <button onClick={() => changeFilter(NO_FILTER)}>Clear filter</button>
               ) : (
                 selected !== null && (
                   <button onClick={() => setTagging([folderKey(selected)])}>Tag this folder</button>
                 )
               )}
+              <select
+                aria-label="Sort photos"
+                value={sort}
+                onChange={(event) => changeSort(event.target.value as Sort)}
+              >
+                {Object.entries(SORTS).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
             </span>
           </header>
           {photos && subfolders.length + photos.length > 0 ? (
             <PhotoGrid
-              key={selected ?? "all"}
+              key={view}
               folders={subfolders}
               photos={photos}
               selection={chosen}
               tagNames={tagNames}
               onSelect={setSelection}
               onTag={tag}
-              onOpenFolder={openFolder}
+              onOpenFolder={filtering ? browse : openFolder}
               onOpenPhoto={setViewing}
               reveal={lastViewed}
             />
@@ -237,6 +319,8 @@ export default function App() {
                       Add folder
                     </button>
                   </>
+                ) : filtering ? (
+                  photos && <p>Nothing in here is tagged {filterText}.</p>
                 ) : (
                   !busy && photos && <p>No JPG, PNG, WebP, GIF or BMP photos in here.</p>
                 )}
@@ -257,6 +341,7 @@ export default function App() {
           onClose={() => {
             setLastViewed(viewing);
             setViewing(null);
+            setKeep([]);
           }}
         />
       )}
@@ -265,8 +350,14 @@ export default function App() {
           {...editor}
           tags={tags}
           dark={viewIndex >= 0}
-          onChanged={refresh}
-          onClose={() => setTagging(null)}
+          onChanged={() => {
+            if (filtering) setKeep([...new Set([...keep, ...tagging!])]);
+            refresh();
+          }}
+          onClose={() => {
+            setTagging(null);
+            if (viewIndex < 0) setKeep([]);
+          }}
         />
       )}
     </>
