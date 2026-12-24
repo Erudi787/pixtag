@@ -309,6 +309,7 @@ h1 {
 }
 
 .photo-tile {
+  position: relative;
   display: block;
   width: 100%;
   padding: 0;
@@ -332,6 +333,27 @@ h1 {
   color: var(--muted);
   font-size: 12px;
   text-align: center;
+}
+
+.video-mark {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 7px;
+  color: #fff;
+  background: rgb(0 0 0 / 70%);
+  border-radius: 4px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.video-mark svg {
+  width: 9px;
+  fill: currentcolor;
 }
 
 .photo-tile:hover img {
@@ -948,7 +970,7 @@ progress {
   left: 50%;
 }
 
-.slide img {
+.slide :is(img, video) {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -963,6 +985,79 @@ progress {
   padding: 0 72px;
   color: var(--muted);
   text-align: center;
+}
+
+.slide-error button {
+  justify-self: center;
+  margin-top: 14px;
+  padding: 7px 14px;
+  color: var(--text);
+  background: var(--selected);
+}
+
+.video-controls {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  height: 46px;
+  padding: 0 12px;
+  background: var(--bg);
+}
+
+.video-controls button {
+  flex: none;
+  width: 32px;
+  height: 30px;
+  padding: 0;
+}
+
+.video-controls button:hover {
+  background: var(--hover);
+}
+
+.video-controls svg {
+  display: block;
+  width: 16px;
+  margin: auto;
+  fill: currentcolor;
+}
+
+.video-controls .line {
+  fill: none;
+  stroke: currentcolor;
+  stroke-linecap: round;
+  stroke-width: 1.5;
+}
+
+.video-controls input {
+  height: 20px;
+  margin: 0;
+  accent-color: var(--text);
+}
+
+.seek {
+  flex: 1;
+  min-width: 60px;
+}
+
+.volume {
+  width: 80px;
+}
+
+.video-controls select {
+  padding: 4px 6px;
+  font: inherit;
+  color: inherit;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.video-time {
+  flex: none;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .step {
@@ -1007,6 +1102,12 @@ progress {
   z-index: 1;
 }
 
+.viewer[data-fullscreen] .video-controls {
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 1;
+}
+
 .viewer[data-fullscreen] .info {
   padding-top: 62px;
 }
@@ -1015,7 +1116,7 @@ progress {
   cursor: none;
 }
 
-.viewer[data-idle] :is(.viewer-bar, .step):not(:focus-within, :focus) {
+.viewer[data-idle] :is(.viewer-bar, .video-controls, .step):not(:focus-within, :focus) {
   opacity: 0;
 }
 

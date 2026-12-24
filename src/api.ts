@@ -17,6 +17,7 @@ export interface Folder {
   tagIds: number[];
 }
 
+/** A photo or a video. */
 export interface Photo {
   id: number;
   name: string;
@@ -28,6 +29,9 @@ export interface Photo {
   thumbError: string | null;
   /** Changes when the file's content does. */
   hash: string;
+  /** Whether it is a video, rather than a photo. */
+  video: boolean;
+  durationMs: number | null;
   tagIds: number[];
 }
 
@@ -38,12 +42,15 @@ export interface Tag {
   uses: number;
 }
 
-/** Shows only what has these tags, or everything when there are none. */
+/** Shows only one kind of file, and only what has these tags if there are any. */
 export interface Filter {
   tagIds: number[];
   /** Whether every tag is needed, rather than any of them. */
   matchAll: boolean;
+  kind: Kind;
 }
+
+export type Kind = "all" | "photos" | "videos";
 
 export type Sort = "name" | "nameDescending" | "newest" | "oldest";
 
@@ -120,6 +127,7 @@ export const api = {
   renamePhotos: (renames: Rename[]) => invoke<Renamed>("rename_photos", { renames }),
   lastRename: (folderId: number) => invoke<Renamed | null>("last_rename", { folderId }),
   undoRename: (batch: number) => invoke<number>("undo_rename", { batch }),
+  openInDefaultApp: (id: number) => invoke<void>("open_in_default_app", { id }),
   addFolder: (path: string) => invoke<number>("add_folder", { path }),
   removeFolder: (id: number) => invoke<void>("remove_folder", { id }),
   scanFolder: (id: number) => invoke<ScanSummary>("scan_folder", { id }),

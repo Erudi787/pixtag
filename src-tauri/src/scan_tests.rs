@@ -1,5 +1,5 @@
 use super::*;
-use crate::library::{Filter, Query, Sort};
+use crate::library::{Filter, Kind, Query, Sort};
 use crate::tags::Targets;
 use image::{Rgb, RgbImage, Rgba, RgbaImage};
 use std::time::{Duration, SystemTime};
@@ -786,6 +786,7 @@ fn filters_by_any_or_all_tags_through_subfolders() {
         filter: Filter {
             tag_ids: tag_ids.to_vec(),
             match_all,
+            ..Filter::default()
         },
         ..Query::default()
     };
@@ -818,6 +819,7 @@ fn filters_by_any_or_all_tags_through_subfolders() {
     let filter = Filter {
         tag_ids: vec![beach],
         match_all: true,
+        ..Filter::default()
     };
     let folders = f.library.folders(&filter).unwrap();
     let counts: Vec<_> = folders
@@ -884,4 +886,58 @@ fn tags_only_count_what_is_still_there() {
     assert_eq!(uses(), counts(1));
     assert_eq!(tags_on(&f, "a.jpg"), ["beach"]);
     assert_eq!(tags_on(&f, "Trip"), ["japan"]);
+}
+
+#[test]
+fn videos_join_the_library_and_can_be_listed_alone() {
+    let f = Fixture::new();
+    f.photo("a.jpg", 1);
+    fs::write(f.root.join("b.MP4"), include_bytes!("testdata/clip.mp4")).unwrap();
+    // Unreadable, but another program may still know how to play it.
+    fs::write(f.root.join("c.mkv"), "not a video").unwrap();
+    let (root, summary) = f.start();
+    assert_eq!((summary.added, summary.failed), (3, 0));
+    let list = |kind, tag_ids: &[i64]| {
+        found(
+            &f,
+            &Query {
+                folder_id: Some(root),
+                filter: Filter {
+                    kind,
+                    tag_ids: tag_ids.to_vec(),
+                    match_all: true,
+                },
+                ..Query::default()
+            },
+        )
+    };
+    assert_eq!(list(Kind::All, &[]), ["a.jpg", "b.MP4", "c.mkv"]);
+    assert_eq!(list(Kind::Photos, &[]), ["a.jpg"]);
+    assert_eq!(list(Kind::Videos, &[]), ["b.MP4", "c.mkv"]);
+
+    f.library
+        .add_tag(&photo_target(&f, &["a.jpg", "b.MP4"]), "beach")
+        .unwrap();
+    let beach = f.library.tags().unwrap()[0].id;
+    assert_eq!(list(Kind::Videos, &[beach]), ["b.MP4"]);
+    let filter = Filter {
+        kind: Kind::Videos,
+        tag_ids: vec![beach],
+        match_all: true,
+    };
+    let folder = &f.library.folders(&filter).unwrap()[0];
+    assert_eq!((folder.photo_count, folder.match_count), (2, 1));
+
+    let photos = f.library.photos(&Query::default()).unwrap();
+    assert!(!photos[0].video && photos[1].video && photos[2].video);
+    assert!(photos[2].thumb.is_none() && photos[2].thumb_error.is_some());
+    if cfg!(windows) {
+        assert_eq!((photos[1].width, photos[1].height), (Some(128), Some(72)));
+        assert_eq!(photos[1].duration_ms, Some(1500));
+        let thumb = image::open(photos[1].thumb.as_ref().unwrap())
+            .unwrap()
+            .to_rgb8();
+        let [red, green, blue] = thumb.get_pixel(thumb.width() / 2, thumb.height() / 2).0;
+        assert!(red > 200 && green < 50 && blue < 50, "{red} {green} {blue}");
+    }
 }

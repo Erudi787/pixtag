@@ -1,8 +1,8 @@
 # pixtag
 
-A desktop photo viewer for tagging, filtering and batch-renaming local photos. Built with Tauri 2 (Rust), React and TypeScript.
+A desktop photo and video viewer for tagging, filtering and batch-renaming local files. Built with Tauri 2 (Rust), React and TypeScript.
 
-> **Status: early development.** You can add folders, browse their photos, view them full size, tag them, filter by tag and rename them in batches. `pixtag` is a working title.
+> **Status: early development.** You can add folders, browse their photos and videos, view and play them, tag them, filter by tag and rename them in batches. `pixtag` is a working title.
 
 ## Roadmap
 
@@ -12,13 +12,14 @@ A desktop photo viewer for tagging, filtering and batch-renaming local photos. B
 - [x] **4. Tags:** tag photos and folders, with autocomplete and bulk tagging
 - [x] **5. Filter and sort:** combine tags with AND/OR, folder tree with match counts, sort by date or name
 - [x] **6. Batch rename:** replace, prefix, suffix or insert, with number or letter counters, live preview, conflict checks and undo
-- [ ] **7. Polish:** folder watching, missing-file handling, configurable data location
+- [x] **7. Videos:** play, seek, change speed, zoom, and list them with or without photos
+- [ ] **8. Polish:** folder watching, missing-file handling, configurable data location
 
 ## Design
 
-- Photos stay where they are on disk. Tags live in a local SQLite database, not in the image files.
+- Photos and videos stay where they are on disk. Tags live in a local SQLite database, not in the image files.
 - Photos are matched by a quick content hash, so tags survive when a file is moved or renamed and its folder is scanned again. Tags on a renamed folder follow its photos.
-- Only batch rename touches your photo files, and it changes nothing but their names. Scanning just reads them. OneDrive photos that are not on this computer are skipped, not downloaded.
+- Only batch rename touches your files, and it changes nothing but their names. Scanning just reads them. OneDrive photos that are not on this computer are skipped, not downloaded.
 - Everything runs locally, with no account or cloud service.
 
 ## Tagging
@@ -37,36 +38,54 @@ Removing a folder from pixtag keeps its tags in the database, so they return if 
 
 Tick tags in the left panel to show only the photos and folders that have them, in the open folder and its subfolders. With two or more tags, choose whether to match all or any of them. Folder counts then show how much matches inside.
 
+To see only photos or only videos, use the list next to the sort order. It works together with tags.
+
 Photos are sorted by name unless you pick another order, which pixtag remembers. Photos without a camera date use the date the file was last modified.
 
 ## Batch rename
 
-Open a folder and press F2, or click **Rename**, to rename the selected photos, or all of them if none are selected. Photos in subfolders are never included.
+Open a folder and press F2, or click **Rename**, to rename the selected photos, or all of them if none are selected. Photos in subfolders are never included. Videos are renamed too, and share the count with photos.
 
 - Replace the old name, or add a prefix, suffix or text at any position.
 - Count with numbers (`01`, `02`) or letters (`a` to `z`, then `aa`), in the order shown. Drag photos in the list to change the order.
 - Every new name is shown first. Names that are taken, repeated or not allowed by Windows have to be fixed before you can rename.
 - Undo the last rename in a folder from the same window, even after a restart, as long as those photos have not been renamed, moved or deleted since.
 
-A rename happens completely or not at all, and never replaces another file. If pixtag is closed or crashes midway, it finishes or reverts the rename the next time it starts. Until then, some photos may have names like `.pixtag-1-0.tmp`: do not delete those. Other files with the same name, such as RAW files or videos, are not renamed along.
+A rename happens completely or not at all, and never replaces another file. If pixtag is closed or crashes midway, it finishes or reverts the rename the next time it starts. Until then, some photos may have names like `.pixtag-1-0.tmp`: do not delete those. Other files with the same name, such as RAW files, are not renamed along.
 
 ## Viewer shortcuts
 
 | Key | Action |
 |---|---|
-| Left / Right | Previous / next photo |
-| Home / End | First / last photo |
+| Left / Right | Previous / next photo or video |
+| Home / End | First / last photo or video |
 | Mouse wheel, `+` / `-` | Zoom |
 | Double-click | Switch between fit and actual size |
 | `0` / `1` | Fit to window / actual size |
 | `T` | Tags |
-| `I` | Photo info |
+| `I` | Info |
 | `F` or F11 | Full screen |
 | Esc | Leave full screen, then close |
 
+And for videos:
+
+| Key | Action |
+|---|---|
+| Space, `K` or click | Play / pause |
+| `J` / `L` | Back / forward 10 seconds |
+| `<` / `>` | Slower / faster, from 0.25× to 4× |
+| Up / Down | Volume |
+| `M` | Mute |
+
+Drag a zoomed-in video to move it, as with photos. The speed stays the same for the next video, until you leave the viewer. The volume is remembered.
+
 ## Supported files
 
-JPG, PNG, WebP, GIF and BMP. HEIC and RAW are not supported yet.
+Photos: JPG, PNG, WebP, GIF and BMP. HEIC and RAW are not supported yet.
+
+Videos: MP4, MOV, MKV and WebM with H.264, VP9 or AV1 video play in pixtag. HEVC (H.265), which many phones record, needs a decoder that Windows does not always have. AVI, WMV, MPG, MTS, 3GP and FLV files can be listed, tagged and renamed, but usually not played. For any video that pixtag can't play, it offers to open it in your default player.
+
+Video previews and lengths come from Windows. If a video shows "No preview", rescan its folder: Windows sometimes fails the first time. Folders that were added before pixtag knew videos also need a rescan to show them.
 
 ## Where data is stored
 

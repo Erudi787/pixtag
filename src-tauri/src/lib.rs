@@ -6,10 +6,13 @@ mod natural;
 mod rename;
 mod scan;
 mod tags;
+mod video;
 
 use library::{Filter, Folder, Library, Photo, PhotoDetails, Query};
 use rename::{Problem, Rename, Renamed};
 use scan::{Progress, Summary};
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -54,6 +57,15 @@ async fn list_photos(state: State<'_, LibraryState>, query: Query) -> CommandRes
 #[tauri::command]
 async fn photo_details(state: State<'_, LibraryState>, id: i64) -> CommandResult<PhotoDetails> {
     run_on_library(state, move |library| library.photo_details(id)).await
+}
+
+/// Opens a file from the library in whichever program Windows uses for it.
+#[tauri::command]
+async fn open_in_default_app(state: State<'_, LibraryState>, id: i64) -> CommandResult<()> {
+    run_on_library(state, move |library| {
+        Ok(open::that_detached(library.photo_path(id)?)?)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -139,31 +151,50 @@ async fn scan_folder(
     .await
 }
 
-/// Answers `photo://localhost/<id>` with the full photo. Going through the id
-/// means the window can only ever read files that are in the library.
-fn serve_photo(app: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
-    let read = || -> anyhow::Result<Vec<u8>> {
-        let id = request.uri().path().trim_start_matches('/').parse()?;
-        let state = app.state::<LibraryState>();
-        let library = state.0.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?;
-        Ok(std::fs::read(library.photo_path(id)?)?)
-    };
-    let mut response = Response::new(Vec::new());
-    match read() {
-        Ok(bytes) => {
-            let mime = image::guess_format(&bytes)
-                .map_or("application/octet-stream", |format| format.to_mime_type());
-            let headers = response.headers_mut();
-            headers.insert(header::CONTENT_TYPE, header::HeaderValue::from_static(mime));
-            // Do not fill the disk with second copies of the user's photos.
-            headers.insert(
-                header::CACHE_CONTROL,
-                header::HeaderValue::from_static("no-store"),
-            );
-            *response.body_mut() = bytes;
-        }
-        Err(_) => *response.status_mut() = StatusCode::NOT_FOUND,
+/// How much of a video to send at once.
+const CHUNK: u64 = 2 * 1024 * 1024;
+
+/// Answers `photo://localhost/<id>` with the full photo, or part of the video.
+/// Going through the id means the window can only ever read files that are in
+/// the library.
+fn serve_file(app: &AppHandle, request: &Request<Vec<u8>>) -> anyhow::Result<Response<Vec<u8>>> {
+    let id = request.uri().path().trim_start_matches('/').parse()?;
+    let state = app.state::<LibraryState>();
+    let library = state.0.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?;
+    let path = library.photo_path(id)?;
+    // Do not fill the disk with second copies of the user's files.
+    let response = Response::builder().header(header::CACHE_CONTROL, "no-store");
+    if !video::is_video(&path) {
+        let bytes = std::fs::read(path)?;
+        let mime = image::guess_format(&bytes)
+            .map_or("application/octet-stream", |format| format.to_mime_type());
+        return Ok(response.header(header::CONTENT_TYPE, mime).body(bytes)?);
     }
+
+    let mut file = File::open(&path)?;
+    let size = file.metadata()?.len();
+    let range = request.headers().get(header::RANGE);
+    let range = range.map(|value| value.to_str()).transpose()?;
+    let Some((start, end)) = video::byte_range(range, size, CHUNK) else {
+        return Ok(response
+            .status(StatusCode::RANGE_NOT_SATISFIABLE)
+            .header(header::CONTENT_RANGE, format!("bytes */{size}"))
+            .body(Vec::new())?);
+    };
+    file.seek(SeekFrom::Start(start))?;
+    let mut bytes = Vec::new();
+    file.take(end - start + 1).read_to_end(&mut bytes)?;
+    Ok(response
+        .status(StatusCode::PARTIAL_CONTENT)
+        .header(header::CONTENT_TYPE, video::mime_type(&path))
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{size}"))
+        .body(bytes)?)
+}
+
+fn not_found() -> Response<Vec<u8>> {
+    let mut response = Response::new(Vec::new());
+    *response.status_mut() = StatusCode::NOT_FOUND;
     response
 }
 
@@ -186,13 +217,14 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol("photo", |context, request, responder| {
             let app = context.app_handle().clone();
             tauri::async_runtime::spawn_blocking(move || {
-                responder.respond(serve_photo(&app, &request));
+                responder.respond(serve_file(&app, &request).unwrap_or_else(|_| not_found()));
             });
         })
         .invoke_handler(tauri::generate_handler![
             list_folders,
             list_photos,
             photo_details,
+            open_in_default_app,
             list_tags,
             add_tag,
             remove_tag,

@@ -9,7 +9,7 @@ import {
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { Photo } from "../api";
-import { plural, type FolderNode } from "../folders";
+import { formatDuration, plural, type FolderNode } from "../folders";
 import { folderKey, photoKey, type Selection } from "../selection";
 
 const MIN_TILE = 168;
@@ -208,7 +208,7 @@ function FolderTile({ folder, onClick }: { folder: FolderNode; onClick: Click })
     <button
       className="folder-tile"
       title={folder.path}
-      aria-label={`Open ${folder.name}, ${plural(folder.total, "photo")}`}
+      aria-label={`Open ${folder.name}, ${plural(folder.total, "item")}`}
       onClick={onClick}
     >
       <span className="folder-cover">
@@ -231,7 +231,15 @@ function PhotoTile({ photo, onClick }: { photo: Photo; onClick: Click }) {
         <img src={convertFileSrc(photo.thumb)} alt="" decoding="async" draggable={false} />
       ) : (
         <span className="no-thumb" title={photo.thumbError ?? undefined}>
-          {photo.thumbError ? "Can't preview this file" : ""}
+          {photo.thumbError && (photo.video ? "No preview" : "Can't preview this file")}
+        </span>
+      )}
+      {photo.video && (
+        <span className="video-mark">
+          <svg viewBox="0 0 10 10" role="img" aria-label="Video">
+            <path d="M2 1v8l7-4z" />
+          </svg>
+          {photo.durationMs !== null && formatDuration(photo.durationMs)}
         </span>
       )}
       <span className="photo-name">{photo.name}</span>

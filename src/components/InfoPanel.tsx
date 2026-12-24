@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type Photo, type PhotoDetails } from "../api";
+import { formatDuration } from "../folders";
 
 interface Props {
   photo: Photo;
@@ -30,8 +31,9 @@ export function InfoPanel({ photo, size, tags }: Props) {
     [
       "Dimensions",
       size &&
-        `${size.width} × ${size.height}${megapixels! >= 1 ? ` (${megapixels!.toFixed(1)} MP)` : ""}`,
+        `${size.width} × ${size.height}${!photo.video && megapixels! >= 1 ? ` (${megapixels!.toFixed(1)} MP)` : ""}`,
     ],
+    ["Length", photo.durationMs === null ? null : formatDuration(photo.durationMs)],
     ["File size", d && formatBytes(d.size)],
     ["Camera", d?.camera],
     ["Lens", d?.lens],
@@ -42,7 +44,7 @@ export function InfoPanel({ photo, size, tags }: Props) {
   ];
 
   return (
-    <aside className="info" aria-label="Photo info">
+    <aside className="info" aria-label="Info">
       {current?.error && <p className="info-error">{current.error}</p>}
       <dl>
         {rows.map(

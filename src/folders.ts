@@ -80,6 +80,22 @@ export function plural(count: number, noun: string): string {
   return `${count.toLocaleString()} ${noun}${count === 1 ? "" : "s"}`;
 }
 
+/** Such as "3 photos and 1 video". */
+export function countFiles(files: { video: boolean }[]): string {
+  const videos = files.filter((file) => file.video).length;
+  const photos = files.length - videos;
+  if (videos === 0) return plural(photos, "photo");
+  return [photos && plural(photos, "photo"), plural(videos, "video")].filter(Boolean).join(" and ");
+}
+
+/** Such as 1:05 or 1:02:03. */
+export function formatDuration(ms: number): string {
+  const seconds = Math.floor(ms / 1000);
+  const parts = [Math.floor(seconds / 60) % 60, seconds % 60];
+  if (seconds >= 3600) parts.unshift(Math.floor(seconds / 3600));
+  return parts.map((part, i) => (i ? String(part).padStart(2, "0") : part)).join(":");
+}
+
 export function describeScan(s: ScanSummary): string {
   const parts = [
     s.added && `${s.added.toLocaleString()} added`,

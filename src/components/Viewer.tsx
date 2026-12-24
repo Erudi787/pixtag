@@ -1,13 +1,25 @@
-import { useEffect, useEffectEvent, useRef, useState, type PointerEvent } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type MouseEvent,
+  type PointerEvent,
+} from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { Photo } from "../api";
+import { api, type Photo } from "../api";
 import { InfoPanel } from "./InfoPanel";
+import { setVolume, skip, SPEEDS, toggleMute, togglePlay, VideoControls } from "./VideoControls";
 
 /** Wait before loading full photos, so holding an arrow key stays fast. */
 const SETTLE_MS = 100;
 const HIDE_CONTROLS_MS = 2500;
 const ZOOM_STEP = 1.25;
+const SKIP_SECONDS = 10;
+const VOLUME_KEY = "volume";
+/** Moving the pointer less than this is a click, not a drag. */
+const CLICK_PIXELS = 4;
 /** Screen pixels per photo pixel. */
 const MAX_ZOOM = 8;
 
@@ -45,6 +57,9 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
   /** Null means fitted to the window. */
   const [view, setView] = useState<View | null>(null);
   const [center, setCenter] = useState(index);
+  /** The video being shown, once it is on the page. */
+  const [video, setVideo] = useState<HTMLVideoElement | null>(null);
+  const [speed, setSpeed] = useState(1);
   const [info, setInfo] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [idle, setIdle] = useState(false);
@@ -90,14 +105,38 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
     };
   }, [fullscreen]);
 
+  useEffect(() => {
+    if (!video) return;
+    // The default is what the speed returns to when a video loads.
+    video.defaultPlaybackRate = speed;
+    video.playbackRate = speed;
+  }, [video, speed]);
+
+  useEffect(() => {
+    if (!video) return;
+    const saved = localStorage.getItem(VOLUME_KEY);
+    if (saved !== null) setVolume(video, Number(saved));
+    const save = () => localStorage.setItem(VOLUME_KEY, String(video.muted ? 0 : video.volume));
+    video.addEventListener("volumechange", save);
+    return () => video.removeEventListener("volumechange", save);
+  }, [video]);
+
   const size: Size | null =
     sizes[slideKey(photo)] ??
     (photo.width && photo.height ? { width: photo.width, height: photo.height } : null);
   /** The scale at which one photo pixel is one screen pixel. */
   const actual = 1 / window.devicePixelRatio;
+  // Unlike small photos, small videos are enlarged to fill the window.
   const fit = size
-    ? Math.min(stageSize.width / size.width, stageSize.height / size.height, actual)
+    ? Math.min(
+        stageSize.width / size.width,
+        stageSize.height / size.height,
+        photo.video ? Infinity : actual,
+      )
     : actual;
+  const closest = photo.video ? Math.max(fit, actual) * MAX_ZOOM : Math.max(fit, actual * MAX_ZOOM);
+  /** Where a double click zooms to. */
+  const closeUp = photo.video && fit >= actual ? fit * 2 : actual;
 
   const keepInside = (v: View): View => {
     const limit = (photo: number, stage: number) => Math.max(0, (photo * v.scale - stage) / 2);
@@ -113,12 +152,12 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
   const zoom = (change: (scale: number) => number, x = 0, y = 0) =>
     setView((previous) => {
       const from = settle(previous) ?? { scale: fit, x: 0, y: 0 };
-      const scale = clamp(change(from.scale), fit, Math.max(fit, MAX_ZOOM * actual));
+      const scale = clamp(change(from.scale), fit, closest);
       const ratio = scale / from.scale;
       return settle({ scale, x: x - (x - from.x) * ratio, y: y - (y - from.y) * ratio });
     });
 
-  const toggleActualSize = (x = 0, y = 0) => (zoomed ? setView(null) : zoom(() => actual, x, y));
+  const toggleZoom = (x = 0, y = 0) => (zoomed ? setView(null) : zoom(() => closeUp, x, y));
 
   const show = (target: number) => {
     const next = photos[clamp(target, 0, photos.length - 1)];
@@ -137,7 +176,27 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (paused || event.ctrlKey || event.metaKey || event.altKey) return;
+    const target = event.target as Element;
+    // What was reached with Tab keeps the keys that it uses itself.
+    if (target.matches("input, select") && /^(Arrow.*|Home|End|Page.*|.)$/.test(event.key)) return;
+    if (target.matches("button:focus-visible") && event.key === " ") return;
+    const changeSpeed = (step: number) =>
+      setSpeed(SPEEDS[clamp(SPEEDS.indexOf(speed) + step, 0, SPEEDS.length - 1)]);
+    const videoActions: Record<string, () => void> = video
+      ? {
+          " ": () => !event.repeat && togglePlay(video),
+          k: () => !event.repeat && togglePlay(video),
+          j: () => skip(video, -SKIP_SECONDS),
+          l: () => skip(video, SKIP_SECONDS),
+          m: () => !event.repeat && toggleMute(video),
+          ArrowUp: () => setVolume(video, video.volume + 0.1),
+          ArrowDown: () => setVolume(video, video.volume - 0.1),
+          "<": () => changeSpeed(-1),
+          ">": () => changeSpeed(1),
+        }
+      : {};
     const actions: Record<string, () => void> = {
+      ...videoActions,
       ArrowLeft: () => show(index - 1),
       ArrowRight: () => show(index + 1),
       Home: () => show(0),
@@ -182,7 +241,10 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
   }, []);
 
   const drag = useRef<{ x: number; y: number } | null>(null);
+  /** Where the pointer was last pressed. */
+  const press = useRef({ x: 0, y: 0 });
   const startDrag = (event: PointerEvent) => {
+    press.current = { x: event.clientX, y: event.clientY };
     if (event.button !== 0 || !zoomed) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     drag.current = { x: event.clientX - zoomed.x, y: event.clientY - zoomed.y };
@@ -194,6 +256,13 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
   };
   const endDrag = () => {
     drag.current = null;
+  };
+
+  const clickStage = (event: MouseEvent) => {
+    const { x, y } = press.current;
+    const moved = Math.hypot(event.clientX - x, event.clientY - y);
+    const onButton = (event.target as Element).closest("button");
+    if (video && !onButton && moved < CLICK_PIXELS) togglePlay(video);
   };
 
   // The neighbours are loaded too, so stepping through photos is instant.
@@ -221,8 +290,10 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
             −
           </button>
           <button
-            title={zoomed ? "Fit to window" : "Show at actual size"}
-            onClick={() => toggleActualSize()}
+            title={
+              zoomed ? "Fit to window" : closeUp === actual ? "Show at actual size" : "Zoom in"
+            }
+            onClick={() => toggleZoom()}
           >
             {Math.round((shown.scale / actual) * 100)}%
           </button>
@@ -233,7 +304,7 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
         <button title={tags.join(", ") || "Add tags (T)"} onClick={onTag}>
           Tags{tags.length > 0 && ` (${tags.length})`}
         </button>
-        <button aria-pressed={info} title="Photo info (I)" onClick={() => setInfo(!info)}>
+        <button aria-pressed={info} title="Info (I)" onClick={() => setInfo(!info)}>
           Info
         </button>
         <button
@@ -253,26 +324,37 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
           onPointerMove={moveDrag}
           onPointerUp={endDrag}
           onPointerCancel={endDrag}
-          onDoubleClick={(event) => toggleActualSize(...fromCenter(event))}
+          onClick={clickStage}
+          onDoubleClick={(event) => toggleZoom(...fromCenter(event))}
         >
           {slides.map((i) => (
             <Slide
               key={slideKey(photos[i])}
               photo={photos[i]}
               active={i === index}
-              full={Math.abs(i - center) <= 1}
+              // Of videos, only the one being watched.
+              full={photos[i].video ? i === index && i === center : Math.abs(i - center) <= 1}
               size={i === index ? size : null}
               view={shown}
+              onVideo={setVideo}
               onSize={(loaded) => setSizes((s) => ({ ...s, [slideKey(photos[i])]: loaded }))}
             />
           ))}
-          {index > 0 && <Step label="Previous photo" side="left" onClick={() => show(index - 1)} />}
+          {index > 0 && <Step label="Previous" side="left" onClick={() => show(index - 1)} />}
           {index < photos.length - 1 && (
-            <Step label="Next photo" side="right" onClick={() => show(index + 1)} />
+            <Step label="Next" side="right" onClick={() => show(index + 1)} />
           )}
         </div>
         {info && <InfoPanel photo={photo} size={size} tags={tags} />}
       </div>
+      {video && (
+        <VideoControls
+          video={video}
+          speed={speed}
+          onSpeed={setSpeed}
+          onDone={() => root.current?.focus()}
+        />
+      )}
     </div>
   );
 }
@@ -280,15 +362,19 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
 interface SlideProps {
   photo: Photo;
   active: boolean;
-  /** Whether to load the full photo, rather than only show its thumbnail. */
+  /** Whether to load the full photo or video, rather than only show its thumbnail. */
   full: boolean;
   size: Size | null;
   view: View;
   onSize: (size: Size) => void;
+  /** Receives the video while it is on the page. */
+  onVideo: (video: HTMLVideoElement | null) => void;
 }
 
-function Slide({ photo, active, full, size, view, onSize }: SlideProps) {
+function Slide({ photo, active, full, size, view, onSize, onVideo }: SlideProps) {
   const [state, setState] = useState<"loading" | "loaded" | "failed">("loading");
+  const source = `${convertFileSrc(String(photo.id), "photo")}?v=${photo.hash}`;
+  if (state === "failed" && photo.video) return <VideoError photo={photo} hidden={!active} />;
   if (state === "failed") {
     return (
       <p className="slide-error" role="alert" hidden={!active}>
@@ -306,12 +392,30 @@ function Slide({ photo, active, full, size, view, onSize }: SlideProps) {
         transform: `translate(-50%, -50%) translate(${view.x}px, ${view.y}px) scale(${view.scale})`,
       }}
     >
-      {photo.thumb && state === "loading" && (
+      {photo.thumb && (state === "loading" || !full) && (
         <img src={convertFileSrc(photo.thumb)} alt="" draggable={false} />
       )}
-      {full && (
+      {full && photo.video && (
+        <video
+          ref={onVideo}
+          src={source}
+          aria-label={photo.name}
+          autoPlay
+          disablePictureInPicture
+          // Also when coming back to a video that was loaded before.
+          onLoadStart={() => setState("loading")}
+          onLoadedData={({ currentTarget: { videoWidth, videoHeight } }) => {
+            // Without a decoder for the picture, only the sound would play.
+            if (videoWidth === 0) return setState("failed");
+            onSize({ width: videoWidth, height: videoHeight });
+            setState("loaded");
+          }}
+          onError={() => setState("failed")}
+        />
+      )}
+      {full && !photo.video && (
         <img
-          src={`${convertFileSrc(String(photo.id), "photo")}?v=${photo.hash}`}
+          src={source}
           alt={photo.name}
           draggable={false}
           onLoad={({ currentTarget: { naturalWidth, naturalHeight } }) => {
@@ -321,6 +425,24 @@ function Slide({ photo, active, full, size, view, onSize }: SlideProps) {
           onError={() => setState("failed")}
         />
       )}
+    </div>
+  );
+}
+
+function VideoError({ photo, hidden }: { photo: Photo; hidden: boolean }) {
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <div className="slide-error" role="alert" hidden={hidden}>
+      <p>pixtag can't play this video. Another program on your PC may be able to.</p>
+      <button
+        onClick={() => {
+          setError(null);
+          api.openInDefaultApp(photo.id).catch((e) => setError(String(e)));
+        }}
+      >
+        Open in default player
+      </button>
+      {error && <p>{error}</p>}
     </div>
   );
 }

@@ -16,6 +16,7 @@ import {
   type ScanProgress,
   type Tag,
   type Filter,
+  type Kind,
   type Sort,
 } from "./api";
 import { PhotoGrid } from "./components/PhotoGrid";
@@ -25,6 +26,7 @@ import { TagEditor } from "./components/TagEditor";
 import { Viewer } from "./components/Viewer";
 import {
   buildTree,
+  countFiles,
   describeScan,
   flatten,
   folderName,
@@ -37,7 +39,12 @@ import { folderKey, photoKey, toTargets, type Selection } from "./selection";
 
 const REFRESH_MS = 1000;
 const NOTHING: Selection = new Set();
-const NO_FILTER: Filter = { tagIds: [], matchAll: true };
+const NO_FILTER: Filter = { tagIds: [], matchAll: true, kind: "all" };
+const KINDS: Record<Kind, string> = {
+  all: "Photos and videos",
+  photos: "Photos only",
+  videos: "Videos only",
+};
 const SORT_KEY = "sort";
 const SORTS: Record<Sort, string> = {
   name: "Name, A to Z",
@@ -157,30 +164,31 @@ export default function App() {
   /** Opens a folder to see everything in it, even if only the folder is tagged. */
   const browse = (id: number) => {
     openFolder(id);
-    changeFilter(NO_FILTER);
+    changeFilter({ ...filter, tagIds: [] });
   };
 
   const scan = async (id: number) => describeScan(await api.scanFolder(id));
 
   const addFolder = () =>
     run(async () => {
-      const path = await open({ directory: true, title: "Add a folder of photos" });
+      const path = await open({ directory: true, title: "Add a folder of photos or videos" });
       if (!path) return null;
       const id = await api.addFolder(path);
-      browse(id);
+      openFolder(id);
+      changeFilter(NO_FILTER);
       return scan(id);
     });
 
   const removeFolder = (folder: FolderNode) =>
     run(async () => {
       const agreed = await confirm(
-        `Remove "${folder.name}" from pixtag?\n\nYour photo files stay where they are. Thumbnails and tags are kept, in case you add it again.`,
+        `Remove "${folder.name}" from pixtag?\n\nYour files stay where they are. Thumbnails and tags are kept, in case you add it again.`,
         { title: "Remove folder", kind: "warning", okLabel: "Remove" },
       );
       if (!agreed) return null;
       await api.removeFolder(folder.id);
       openFolder(null);
-      return `Removed ${folder.name}. Its photo files were not touched.`;
+      return `Removed ${folder.name}. Its files were not touched.`;
     });
 
   const tree = useMemo(() => buildTree(folders ?? [], filter), [folders, filter]);
@@ -222,14 +230,14 @@ export default function App() {
       setRenaming({ photos: direct, skipped: wanted.length - direct.length });
     } else if (wanted.length > 0) {
       setNotice(
-        `Those photos are in subfolders of ${folder.name}. Open their folder to rename them.`,
+        `Those files are in subfolders of ${folder.name}. Open their folder to rename them.`,
       );
       setUndoable(null);
     }
   };
 
   const undoRename = (batch: number) =>
-    run(async () => `${plural(await api.undoRename(batch), "photo")} renamed back.`);
+    run(async () => `${plural(await api.undoRename(batch), "file")} renamed back.`);
 
   /** Tags one tile, or the whole selection when the tile is part of it. */
   const tag = (key: string) => setTagging(chosen.has(key) ? [...chosen] : [key]);
@@ -265,7 +273,7 @@ export default function App() {
   const filterText = tagNames(filter.tagIds).join(filter.matchAll ? " and " : " or ");
 
   const renameButton = folder && photos && photos.length > 0 && (
-    <button title="Rename photos in this folder (F2)" disabled={busy} onClick={startRename}>
+    <button title="Rename files in this folder (F2)" disabled={busy} onClick={startRename}>
       Rename
     </button>
   );
@@ -294,11 +302,11 @@ export default function App() {
                 <span aria-hidden="true">›</span>
               </span>
             ))}
-            <h1>{trail.at(-1)?.name ?? "All photos"}</h1>
+            <h1>{trail.at(-1)?.name ?? "All photos and videos"}</h1>
             {photos && (
               <span className="summary">
                 {subfolders.length > 0 && `${plural(subfolders.length, "folder")}, `}
-                {plural(photos.length, "photo")}
+                {countFiles(photos)}
                 {filtering && ` tagged ${filterText}`}
               </span>
             )}
@@ -320,7 +328,9 @@ export default function App() {
                   </button>
                 </>
               ) : filtering ? (
-                <button onClick={() => changeFilter(NO_FILTER)}>Clear filter</button>
+                <button onClick={() => changeFilter({ ...filter, tagIds: [] })}>
+                  Clear filter
+                </button>
               ) : (
                 selected !== null && (
                   <>
@@ -332,7 +342,18 @@ export default function App() {
                 )
               )}
               <select
-                aria-label="Sort photos"
+                aria-label="Show"
+                value={filter.kind}
+                onChange={(event) => changeFilter({ ...filter, kind: event.target.value as Kind })}
+              >
+                {Object.entries(KINDS).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Sort by"
                 value={sort}
                 onChange={(event) => changeSort(event.target.value as Sort)}
               >
@@ -362,7 +383,9 @@ export default function App() {
               <div className="empty">
                 {folders.length === 0 ? (
                   <>
-                    <p>Add a folder to see its photos here. Nothing is moved or copied.</p>
+                    <p>
+                      Add a folder to see its photos and videos here. Nothing is moved or copied.
+                    </p>
                     <button className="primary" disabled={busy} onClick={addFolder}>
                       Add folder
                     </button>
@@ -370,7 +393,14 @@ export default function App() {
                 ) : filtering ? (
                   photos && <p>Nothing in here is tagged {filterText}.</p>
                 ) : (
-                  !busy && photos && <p>No JPG, PNG, WebP, GIF or BMP photos in here.</p>
+                  !busy &&
+                  photos && (
+                    <p>
+                      {filter.kind === "all"
+                        ? "No photos or videos that pixtag knows in here."
+                        : `No ${filter.kind} in here.`}
+                    </p>
+                  )
                 )}
               </div>
             )
@@ -419,7 +449,7 @@ export default function App() {
             setRenaming(null);
             setSelection(NOTHING);
             setError(null);
-            setNotice(`Renamed ${plural(count, "photo")}.`);
+            setNotice(`Renamed ${plural(count, "file")}.`);
             setUndoable(batch);
             refresh();
           }}
@@ -444,7 +474,7 @@ function describeTargets(keys: string[], allFolders: Folder[], allPhotos: Photo[
   if (items.length === 0) return null;
   const parts = [
     folders.length && plural(folders.length, "folder"),
-    photos.length && plural(photos.length, "photo"),
+    photos.length && countFiles(photos),
   ];
   return {
     title: items.length === 1 ? folderName(items[0].path) : parts.filter(Boolean).join(" and "),

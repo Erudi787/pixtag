@@ -28,16 +28,35 @@ const MATCHING: &str = "SELECT photo_id FROM photo_tags
     WHERE tag_id IN (SELECT value FROM json_each(:tags))
     GROUP BY photo_id HAVING count(*) >= :needed";
 
-/// Shows only what has these tags, or everything when there are none.
+/// Shows only one kind of file, and only what has these tags if there are any.
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Filter {
     pub tag_ids: Vec<i64>,
     /// Whether every tag is needed, rather than any of them.
     pub match_all: bool,
+    pub kind: Kind,
+}
+
+#[derive(Deserialize, Default, Clone, Copy)]
+#[serde(rename_all = "camelCase")]
+pub enum Kind {
+    #[default]
+    All,
+    Photos,
+    Videos,
 }
 
 impl Filter {
+    /// Whether to list videos or photos, or `None` for both.
+    fn video(&self) -> Option<bool> {
+        match self.kind {
+            Kind::All => None,
+            Kind::Photos => Some(false),
+            Kind::Videos => Some(true),
+        }
+    }
+
     /// How many of the tags a photo needs. Zero without a filter.
     fn needed(&self) -> i64 {
         let count = self.tag_ids.len() as i64;
@@ -129,6 +148,8 @@ pub struct Photo {
     pub thumb_error: Option<String>,
     /// Changes when the file's content does.
     pub hash: String,
+    pub video: bool,
+    pub duration_ms: Option<i64>,
     pub tag_ids: Vec<i64>,
 }
 
@@ -264,14 +285,20 @@ impl Library {
                  SELECT f.id, f.parent_id, f.path, f.is_root, count(p.id),
                      (SELECT thumb FROM photos
                       WHERE folder_id = f.id AND missing = 0 AND thumb IS NOT NULL
+                          AND (:video IS NULL OR video = :video)
                       ORDER BY name COLLATE NATURAL_ORDER LIMIT 1),
                      count(p.id) FILTER (WHERE p.id IN ({MATCHING}))
                  FROM folders f LEFT JOIN photos p ON p.folder_id = f.id AND p.missing = 0
+                     AND (:video IS NULL OR p.video = :video)
                  WHERE f.id IN (SELECT id FROM shown)
                  GROUP BY f.id ORDER BY f.path COLLATE NATURAL_ORDER"
             ))?
             .query_map(
-                named_params! {":tags": json(&filter.tag_ids)?, ":needed": filter.needed()},
+                named_params! {
+                    ":tags": json(&filter.tag_ids)?,
+                    ":needed": filter.needed(),
+                    ":video": filter.video(),
+                },
                 |r| {
                     let id = r.get(0)?;
                     Ok(Folder {
@@ -324,9 +351,10 @@ impl Library {
         let photos = conn
             .prepare(&format!(
                 "{SUBTREE}
-                 SELECT id, name, path, width, height, {DATE}, thumb, thumb_error, file_hash
+                 SELECT id, name, path, width, height, {DATE}, thumb, thumb_error, file_hash,
+                     video, duration_ms
                  FROM photos
-                 WHERE missing = 0 AND CASE WHEN :needed = 0
+                 WHERE missing = 0 AND (:video IS NULL OR video = :video) AND CASE WHEN :needed = 0
                      THEN ?1 IS NULL OR folder_id = ?1
                      ELSE (?1 IS NULL OR folder_id IN (SELECT id FROM sub))
                          AND (id IN ({MATCHING}) OR id IN (SELECT value FROM json_each(:keep)))
@@ -338,6 +366,7 @@ impl Library {
                 named_params! {
                     "?1": query.folder_id,
                     ":needed": query.filter.needed(),
+                    ":video": query.filter.video(),
                     ":tags": json(&query.filter.tag_ids)?,
                     ":keep": json(&query.keep)?,
                 },
@@ -356,6 +385,8 @@ impl Library {
                             .map(|name| self.thumbs_dir.join(name)),
                         thumb_error: r.get(7)?,
                         hash: r.get(8)?,
+                        video: r.get(9)?,
+                        duration_ms: r.get(10)?,
                     })
                 },
             )?

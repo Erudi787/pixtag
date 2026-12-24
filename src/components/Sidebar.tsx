@@ -99,7 +99,7 @@ export function Sidebar(props: Props) {
           aria-current={selected === null || undefined}
           onClick={() => onSelect(null)}
         >
-          All photos
+          All photos and videos
         </button>
         <span className="count">{total.toLocaleString()}</span>
       </div>

@@ -237,7 +237,7 @@ impl Library {
             } else if let Some(problem) = name_problem(new) {
                 Some(problem)
             } else if wanted[&key(new)] > 1 {
-                Some("Another photo here gets the same name".to_string())
+                Some("Another file here gets the same name".to_string())
             } else if on_disk.contains(&key(new)) && !leaving.contains(&key(new)) {
                 Some("A file with this name already exists".to_string())
             } else if *new != old && length(&folder.join(new)) > MAX_PATH {

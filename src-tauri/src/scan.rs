@@ -11,6 +11,7 @@ use crate::image_file::{self, Details};
 use crate::library::{
     DISPLAY_ORDER, Library, SUBTREE, ensure_folder, is_within, path_key, to_text,
 };
+use crate::video::is_video;
 use anyhow::{Context, Result, anyhow};
 use rayon::prelude::*;
 use rusqlite::{Transaction, params};
@@ -314,8 +315,9 @@ fn match_files(
         let path = to_text(&found.path)?;
         let Some(photo) = photo else {
             tx.execute(
-                "INSERT INTO photos(folder_id, path, name, size, modified_ms, file_hash, taken_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                "INSERT INTO photos(folder_id, path, name, size, modified_ms, file_hash, taken_at,
+                     video)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 params![
                     folder,
                     path,
@@ -323,7 +325,8 @@ fn match_files(
                     found.size,
                     found.modified_ms,
                     content.hash,
-                    content.taken_at
+                    content.taken_at,
+                    is_video(&found.path)
                 ],
             )?;
             summary.added += 1;
@@ -538,9 +541,9 @@ fn make_thumbnails(
         for (done, (id, result)) in results.iter().enumerate() {
             match result {
                 Ok(d) => library.conn().execute(
-                    "UPDATE photos SET thumb = ?2, thumb_error = NULL, width = ?3, height = ?4
-                     WHERE id = ?1",
-                    params![id, d.thumb, d.width, d.height],
+                    "UPDATE photos SET thumb = ?2, thumb_error = ?3, width = ?4, height = ?5,
+                         duration_ms = ?6 WHERE id = ?1",
+                    params![id, d.thumb, d.thumb_error, d.width, d.height, d.duration_ms],
                 )?,
                 Err(error) => {
                     summary.failed += 1;

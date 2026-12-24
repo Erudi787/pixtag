@@ -12,7 +12,7 @@ import {
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { api, type Photo, type Rename, type Renamed, type RenameProblem } from "../api";
-import { plural } from "../folders";
+import { countFiles, plural } from "../folders";
 import { DEFAULT_RULE, newNames, parseStart, type Rule } from "../rename";
 
 const ROW = 48;
@@ -125,10 +125,10 @@ export function RenameDialog({ photos, folder, skipped, onRename, onUndo, onClos
         }}
       >
         <h2 id={`${id}-title`}>
-          Rename {plural(photos.length, "photo")} in {folder.name}
+          Rename {countFiles(photos)} in {folder.name}
         </h2>
         {skipped > 0 && (
-          <p className="hint">{plural(skipped, "selected photo")} in subfolders left out.</p>
+          <p className="hint">{plural(skipped, "selected file")} in subfolders left out.</p>
         )}
         <div className="modes" role="group" aria-label="What to do with the old name">
           {Object.entries(MODES).map(([mode, label]) => (
@@ -235,15 +235,15 @@ export function RenameDialog({ photos, folder, skipped, onRename, onUndo, onClos
                 </button>
               </>
             ) : changes === 0 ? (
-              "These photos already have those names."
+              "These files already have those names."
             ) : (
-              "Drag photos to change their order. File types stay the same."
+              "Drag files to change their order. File types stay the same."
             ))}
         </p>
         <div className="dialog-end">
           {last && (
             <button type="button" disabled={working} onClick={() => onUndo(last)}>
-              Undo last rename ({plural(last.count, "photo")})
+              Undo last rename ({plural(last.count, "file")})
             </button>
           )}
           {order !== photos && (
@@ -256,7 +256,7 @@ export function RenameDialog({ photos, folder, skipped, onRename, onUndo, onClos
             Cancel
           </button>
           <button className="primary" disabled={!ready || working}>
-            {working ? "Renaming…" : `Rename ${plural(changes, "photo")}`}
+            {working ? "Renaming…" : `Rename ${plural(changes, "file")}`}
           </button>
         </div>
       </form>

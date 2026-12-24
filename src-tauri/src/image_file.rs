@@ -1,5 +1,6 @@
-//! Reading a single photo: content hash, metadata and thumbnail.
+//! Reading a single photo or video: content hash, metadata and thumbnail.
 
+use crate::video;
 use anyhow::{Context, Result, anyhow};
 use exif::{Exif, In, Tag, Value};
 use image::codecs::{jpeg::JpegEncoder, webp::WebPEncoder};
@@ -17,13 +18,20 @@ const EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp", "gif", "bmp"];
 const THUMB_SIZE: u32 = 320;
 const HASH_CHUNK: u64 = 64 * 1024;
 
+#[derive(Default)]
 pub struct Details {
-    pub thumb: String,
-    pub width: u32,
-    pub height: u32,
+    pub thumb: Option<String>,
+    pub thumb_error: Option<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub duration_ms: Option<i64>,
 }
 
 pub fn is_supported(path: &Path) -> bool {
+    video::is_video(path) || is_photo(path)
+}
+
+fn is_photo(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| EXTENSIONS.iter().any(|x| x.eq_ignore_ascii_case(e)))
@@ -54,7 +62,7 @@ pub fn quick_hash(path: &Path) -> Result<String> {
     Ok(hasher.finalize().to_hex()[..32].to_string())
 }
 
-/// Reads a photo's size and makes its thumbnail in `thumbs_dir`, named after its
+/// Reads a file's size and makes its thumbnail in `thumbs_dir`, named after its
 /// content hash: `.jpg`, or `.webp` when it has transparency. With `cached`, an
 /// existing thumbnail of the same content, that one is used instead.
 pub fn process(
@@ -65,10 +73,37 @@ pub fn process(
 ) -> Result<Details> {
     // Decoders can panic on malformed files; one bad photo must not stop a scan.
     catch_unwind(AssertUnwindSafe(|| match cached {
+        _ if video::is_video(path) => read_video(path, thumbs_dir, hash, cached),
         Some(thumb) => reuse(path, thumb),
         None => make(path, thumbs_dir, hash),
     }))
     .unwrap_or_else(|_| Err(anyhow!("The image decoder crashed on this file")))
+}
+
+/// Videos can play even if there is no preview, so that is not a failure.
+fn read_video(path: &Path, thumbs_dir: &Path, hash: &str, cached: Option<&str>) -> Result<Details> {
+    let info = video::info(path);
+    let thumb = match cached {
+        Some(thumb) => Ok(thumb.to_string()),
+        None => video::preview(path, THUMB_SIZE)
+            .and_then(|frame| write_thumb(&frame, None, thumbs_dir, hash)),
+    };
+    let (thumb, thumb_error) = match thumb {
+        Ok(thumb) => (Some(thumb), None),
+        Err(error) => (
+            None,
+            Some(format!(
+                "Windows can't make a preview of this video: {error:#}"
+            )),
+        ),
+    };
+    Ok(Details {
+        thumb,
+        thumb_error,
+        width: info.size.map(|size| size.0),
+        height: info.size.map(|size| size.1),
+        duration_ms: info.duration_ms,
+    })
 }
 
 fn reuse(path: &Path, thumb: &str) -> Result<Details> {
@@ -77,9 +112,10 @@ fn reuse(path: &Path, thumb: &str) -> Result<Details> {
         .into_decoder()?;
     let (_, (width, height)) = orientation_and_size(&mut decoder);
     Ok(Details {
-        thumb: thumb.to_string(),
-        width,
-        height,
+        thumb: Some(thumb.to_string()),
+        width: Some(width),
+        height: Some(height),
+        ..Details::default()
     })
 }
 
@@ -101,9 +137,12 @@ fn make(path: &Path, thumbs_dir: &Path, hash: &str) -> Result<Details> {
     };
     thumb.apply_orientation(orientation);
     Ok(Details {
-        thumb: write_thumb(&thumb, icc, thumbs_dir, hash).context("Could not save thumbnail")?,
-        width,
-        height,
+        thumb: Some(
+            write_thumb(&thumb, icc, thumbs_dir, hash).context("Could not save thumbnail")?,
+        ),
+        width: Some(width),
+        height: Some(height),
+        ..Details::default()
     })
 }
 
@@ -238,6 +277,9 @@ fn starts_with_ignoring_case(text: &str, prefix: &str) -> bool {
 }
 
 fn read_exif(path: &Path) -> Option<Exif> {
+    if video::is_video(path) {
+        return None;
+    }
     let mut file = BufReader::new(File::open(path).ok()?);
     exif::Reader::new().read_from_container(&mut file).ok()
 }
