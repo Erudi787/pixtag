@@ -147,12 +147,15 @@ impl Library {
         let thumbs_dir = data_dir.join("thumbs");
         fs::create_dir_all(&thumbs_dir)
             .with_context(|| format!("Could not use data folder {}", data_dir.display()))?;
-        Ok(Self {
+        let library = Self {
             conn: Mutex::new(db::open(&data_dir.join("library.db"))?),
             busy: Mutex::new(()),
             data_dir: data_dir.to_path_buf(),
             thumbs_dir,
-        })
+        };
+        // If this fails, scanning that folder tries again and reports it.
+        let _ = library.recover_renames(None);
+        Ok(library)
     }
 
     pub fn conn(&self) -> MutexGuard<'_, Connection> {

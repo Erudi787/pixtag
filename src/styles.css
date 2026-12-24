@@ -553,10 +553,8 @@ progress {
   pointer-events: none;
 }
 
-.tag-editor {
-  width: 380px;
+.dialog {
   max-width: calc(100vw - 32px);
-  margin: 12vh auto auto;
   padding: 0;
   color: var(--text);
   background: var(--bg);
@@ -564,11 +562,16 @@ progress {
   border-radius: 8px;
 }
 
+.tag-editor {
+  width: 380px;
+  margin: 12vh auto auto;
+}
+
 .tag-editor[data-dark] {
   color-scheme: dark;
 }
 
-.tag-editor::backdrop {
+.dialog::backdrop {
   background: rgb(0 0 0 / 40%);
 }
 
@@ -578,13 +581,13 @@ progress {
   padding: 16px;
 }
 
-.tag-editor h2 {
+.dialog h2 {
   font-size: 14px;
   font-weight: 600;
   overflow-wrap: anywhere;
 }
 
-.tag-editor input {
+.dialog :is(input, select) {
   width: 100%;
   padding: 7px 10px;
   font: inherit;
@@ -659,6 +662,197 @@ progress {
   color: var(--text);
   background: var(--selected);
   font-size: 14px;
+}
+
+/* Renaming */
+
+.rename {
+  width: 760px;
+}
+
+.rename form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: min(720px, 100vh - 64px);
+  padding: 16px;
+}
+
+.hint,
+.rename-state {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.rename-state[data-error="true"] {
+  color: var(--error);
+}
+
+.rename-state button {
+  padding: 0 4px;
+  color: var(--text);
+  text-decoration: underline;
+}
+
+.modes {
+  display: flex;
+  gap: 4px;
+}
+
+.modes button {
+  padding: 5px 14px;
+}
+
+.modes button:hover {
+  background: var(--hover);
+}
+
+.modes button[aria-pressed="true"] {
+  background: var(--selected);
+}
+
+.fields {
+  display: flex;
+  gap: 10px;
+}
+
+.fields label {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.fields label:first-child {
+  flex: 1 1 140px;
+}
+
+.fields label > span {
+  display: block;
+  margin-bottom: 3px;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.fields :is(input, select) {
+  height: 34px;
+}
+
+.fields .short {
+  width: 76px;
+}
+
+.fields [aria-invalid="true"] {
+  border-color: var(--error);
+}
+
+.rename-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  user-select: none;
+}
+
+.rename-list ol {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rename-list li {
+  position: absolute;
+  inset: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px 0 4px;
+  cursor: grab;
+}
+
+.rename-list li:hover {
+  background: var(--hover);
+}
+
+.rename-list li[data-dragging] {
+  z-index: 1;
+  background: var(--selected);
+  cursor: grabbing;
+}
+
+.grip {
+  flex: none;
+  padding: 6px 8px;
+  cursor: inherit;
+}
+
+.grip svg {
+  display: block;
+  width: 10px;
+  fill: none;
+  stroke: var(--muted);
+  stroke-linecap: round;
+  stroke-width: 2.5;
+}
+
+.rename-list img,
+.no-image {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  background: var(--panel);
+  border-radius: 3px;
+  object-fit: cover;
+}
+
+.old-name,
+.new-name {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.old-name {
+  color: var(--muted);
+}
+
+.new-name > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.new-name > span + span {
+  color: var(--error);
+  font-size: 12px;
+}
+
+.dialog-end {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dialog-end span {
+  flex: 1;
+}
+
+.dialog-end button {
+  padding: 7px 14px;
+}
+
+.dialog-end button:not(.primary):hover:enabled {
+  background: var(--hover);
+}
+
+.status button {
+  margin: -4px 0;
+  padding: 4px 10px;
+  color: var(--text);
+  text-decoration: underline;
 }
 
 /* Viewer. Always dark, so nothing on screen outshines the photo. */

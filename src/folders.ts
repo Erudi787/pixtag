@@ -21,6 +21,10 @@ export function folderName(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 }
 
+export function parentPath(path: string): string {
+  return path.replace(/[\\/][^\\/]*$/, "");
+}
+
 /** Nests folders under their parents. */
 export function buildTree(folders: Folder[], filter: Filter): FolderNode[] {
   const byParent = new Map<number | null, Folder[]>();

@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { listen } from "@tauri-apps/api/event";
 import { confirm, open } from "@tauri-apps/plugin-dialog";
 import {
@@ -11,6 +19,7 @@ import {
   type Sort,
 } from "./api";
 import { PhotoGrid } from "./components/PhotoGrid";
+import { RenameDialog } from "./components/RenameDialog";
 import { Sidebar } from "./components/Sidebar";
 import { TagEditor } from "./components/TagEditor";
 import { Viewer } from "./components/Viewer";
@@ -19,6 +28,7 @@ import {
   describeScan,
   flatten,
   folderName,
+  parentPath,
   pathTo,
   plural,
   type FolderNode,
@@ -55,6 +65,10 @@ export default function App() {
   const [selection, setSelection] = useState<Selection>(NOTHING);
   /** Keys of what the tag editor is open for. */
   const [tagging, setTagging] = useState<string[] | null>(null);
+  /** What the rename window is open for. */
+  const [renaming, setRenaming] = useState<{ photos: Photo[]; skipped: number } | null>(null);
+  /** The rename that the status bar offers to undo. */
+  const [undoable, setUndoable] = useState<number | null>(null);
   const [viewing, setViewing] = useState<Photo | null>(null);
   const [lastViewed, setLastViewed] = useState<Photo | null>(null);
   const [busy, setBusy] = useState(false);
@@ -111,6 +125,7 @@ export default function App() {
     setBusy(true);
     setError(null);
     setNotice(null);
+    setUndoable(null);
     try {
       setNotice(await work());
     } catch (e) {
@@ -197,17 +212,38 @@ export default function App() {
     [selection, present],
   );
 
+  const folder = trail.at(-1);
+  /** Renames the selected photos, or all of them. Only those directly in the open folder. */
+  const startRename = () => {
+    if (!folder || !photos || busy) return;
+    const wanted = photos.filter((p) => chosen.size === 0 || chosen.has(photoKey(p.id)));
+    const direct = wanted.filter((p) => parentPath(p.path) === folder.path);
+    if (direct.length > 0) {
+      setRenaming({ photos: direct, skipped: wanted.length - direct.length });
+    } else if (wanted.length > 0) {
+      setNotice(
+        `Those photos are in subfolders of ${folder.name}. Open their folder to rename them.`,
+      );
+      setUndoable(null);
+    }
+  };
+
+  const undoRename = (batch: number) =>
+    run(async () => `${plural(await api.undoRename(batch), "photo")} renamed back.`);
+
   /** Tags one tile, or the whole selection when the tile is part of it. */
   const tag = (key: string) => setTagging(chosen.has(key) ? [...chosen] : [key]);
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    if (editor || viewIndex >= 0 || event.altKey) return;
+    if (editor || renaming || viewIndex >= 0 || event.altKey) return;
     const key = event.key.toLowerCase();
     const ctrl = event.ctrlKey || event.metaKey;
     if (ctrl && key === "a" && photos) {
       setSelection(new Set(photos.map((photo) => photoKey(photo.id))));
     } else if (!ctrl && key === "escape" && chosen.size > 0) {
       setSelection(NOTHING);
+    } else if (!ctrl && key === "f2") {
+      startRename();
     } else if (!ctrl && key === "t") {
       const tile = document.activeElement?.closest<HTMLElement>("[data-key]")?.dataset.key;
       if (chosen.size > 0) setTagging([...chosen]);
@@ -227,6 +263,12 @@ export default function App() {
   const editor = tagging && describeTargets(tagging, folders ?? [], photos ?? []);
   const folderTags = tagNames(trail.at(-1)?.tagIds ?? []);
   const filterText = tagNames(filter.tagIds).join(filter.matchAll ? " and " : " or ");
+
+  const renameButton = folder && photos && photos.length > 0 && (
+    <button title="Rename photos in this folder (F2)" disabled={busy} onClick={startRename}>
+      Rename
+    </button>
+  );
 
   return (
     <>
@@ -272,6 +314,7 @@ export default function App() {
                   <button title="Tag the selection (T)" onClick={() => setTagging([...chosen])}>
                     Edit tags
                   </button>
+                  {renameButton}
                   <button title="Clear the selection (Esc)" onClick={() => setSelection(NOTHING)}>
                     Clear
                   </button>
@@ -280,7 +323,12 @@ export default function App() {
                 <button onClick={() => changeFilter(NO_FILTER)}>Clear filter</button>
               ) : (
                 selected !== null && (
-                  <button onClick={() => setTagging([folderKey(selected)])}>Tag this folder</button>
+                  <>
+                    <button onClick={() => setTagging([folderKey(selected)])}>
+                      Tag this folder
+                    </button>
+                    {renameButton}
+                  </>
                 )
               )}
               <select
@@ -327,7 +375,9 @@ export default function App() {
               </div>
             )
           )}
-          <Status busy={busy} progress={progress} notice={notice} error={error} />
+          <Status busy={busy} progress={progress} notice={notice} error={error}>
+            {undoable !== null && <button onClick={() => undoRename(undoable)}>Undo</button>}
+          </Status>
         </main>
       </div>
       {photos && viewIndex >= 0 && (
@@ -360,6 +410,26 @@ export default function App() {
           }}
         />
       )}
+      {renaming && folder && (
+        <RenameDialog
+          {...renaming}
+          folder={folder}
+          onRename={async (renames) => {
+            const { batch, count } = await api.renamePhotos(renames);
+            setRenaming(null);
+            setSelection(NOTHING);
+            setError(null);
+            setNotice(`Renamed ${plural(count, "photo")}.`);
+            setUndoable(batch);
+            refresh();
+          }}
+          onUndo={({ batch }) => {
+            setRenaming(null);
+            void undoRename(batch);
+          }}
+          onClose={() => setRenaming(null)}
+        />
+      )}
     </>
   );
 }
@@ -388,9 +458,11 @@ interface StatusProps {
   progress: ScanProgress | null;
   notice: string | null;
   error: string | null;
+  /** Actions to offer along with the notice. */
+  children: ReactNode;
 }
 
-function Status({ busy, progress, notice, error }: StatusProps) {
+function Status({ busy, progress, notice, error, children }: StatusProps) {
   if (error) {
     return (
       <footer className="status error" role="alert">
@@ -412,6 +484,7 @@ function Status({ busy, progress, notice, error }: StatusProps) {
   return notice ? (
     <footer className="status" role="status">
       {notice}
+      {children}
     </footer>
   ) : null;
 }

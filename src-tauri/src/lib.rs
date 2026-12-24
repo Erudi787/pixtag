@@ -3,10 +3,12 @@ mod db;
 mod image_file;
 mod library;
 mod natural;
+mod rename;
 mod scan;
 mod tags;
 
 use library::{Filter, Folder, Library, Photo, PhotoDetails, Query};
+use rename::{Problem, Rename, Renamed};
 use scan::{Progress, Summary};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -75,6 +77,35 @@ async fn remove_tag(
     tag_id: i64,
 ) -> CommandResult<()> {
     run_on_library(state, move |library| library.remove_tag(&targets, tag_id)).await
+}
+
+#[tauri::command]
+async fn check_rename(
+    state: State<'_, LibraryState>,
+    renames: Vec<Rename>,
+) -> CommandResult<Vec<Problem>> {
+    run_on_library(state, move |library| library.check_rename(&renames)).await
+}
+
+#[tauri::command]
+async fn rename_photos(
+    state: State<'_, LibraryState>,
+    renames: Vec<Rename>,
+) -> CommandResult<Renamed> {
+    run_on_library(state, move |library| library.rename_photos(&renames)).await
+}
+
+#[tauri::command]
+async fn last_rename(
+    state: State<'_, LibraryState>,
+    folder_id: i64,
+) -> CommandResult<Option<Renamed>> {
+    run_on_library(state, move |library| library.last_rename(folder_id)).await
+}
+
+#[tauri::command]
+async fn undo_rename(state: State<'_, LibraryState>, batch: i64) -> CommandResult<i64> {
+    run_on_library(state, move |library| library.undo_rename(batch)).await
 }
 
 #[tauri::command]
@@ -165,6 +196,10 @@ pub fn run() {
             list_tags,
             add_tag,
             remove_tag,
+            check_rename,
+            rename_photos,
+            last_rename,
+            undo_rename,
             add_folder,
             remove_folder,
             scan_folder

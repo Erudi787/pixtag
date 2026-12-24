@@ -87,7 +87,7 @@ export function TagEditor({ title, targets, current, tags, dark, onChanged, onCl
   return (
     <dialog
       ref={dialog}
-      className="tag-editor"
+      className="dialog tag-editor"
       data-dark={dark || undefined}
       aria-labelledby={`${id}-title`}
       onCancel={onClose}

@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 
-// These mirror the Rust types in src-tauri/src/library.rs, image_file.rs, scan.rs and tags.rs.
+// These mirror the Rust types in src-tauri/src/library.rs, image_file.rs, rename.rs, scan.rs and
+// tags.rs.
 
 export interface Folder {
   id: number;
@@ -55,6 +56,24 @@ export interface Query {
   keep: number[];
 }
 
+/** A new file name for a photo. */
+export interface Rename {
+  id: number;
+  name: string;
+}
+
+/** Why a photo cannot have its new name. */
+export interface RenameProblem {
+  id: number;
+  message: string;
+}
+
+export interface Renamed {
+  /** Identifies the batch, to undo it. */
+  batch: number;
+  count: number;
+}
+
 /** What to tag. */
 export interface Targets {
   photoIds: number[];
@@ -97,6 +116,10 @@ export const api = {
   listTags: () => invoke<Tag[]>("list_tags"),
   addTag: (targets: Targets, name: string) => invoke<void>("add_tag", { targets, name }),
   removeTag: (targets: Targets, tagId: number) => invoke<void>("remove_tag", { targets, tagId }),
+  checkRename: (renames: Rename[]) => invoke<RenameProblem[]>("check_rename", { renames }),
+  renamePhotos: (renames: Rename[]) => invoke<Renamed>("rename_photos", { renames }),
+  lastRename: (folderId: number) => invoke<Renamed | null>("last_rename", { folderId }),
+  undoRename: (batch: number) => invoke<number>("undo_rename", { batch }),
   addFolder: (path: string) => invoke<number>("add_folder", { path }),
   removeFolder: (id: number) => invoke<void>("remove_folder", { id }),
   scanFolder: (id: number) => invoke<ScanSummary>("scan_folder", { id }),

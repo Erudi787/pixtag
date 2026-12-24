@@ -100,6 +100,7 @@ pub fn scan(
     let root = PathBuf::from(root);
     // Without this check an unplugged drive would mark every photo missing.
     fs::read_dir(&root).with_context(|| format!("Could not open {}", root.display()))?;
+    library.recover_renames(Some(&root))?;
 
     let workers =
         std::thread::available_parallelism().map_or(2, |n| (n.get() * 3 / 4).clamp(1, 12));
