@@ -1,6 +1,6 @@
 [package]
 name = "pixtag"
-version = "0.1.0"
+version = "0.9.0"
 description = "Desktop photo viewer with tagging, filtering and batch rename"
 authors = ["Erudi787"]
 edition = "2024"
