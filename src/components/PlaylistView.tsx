@@ -43,7 +43,7 @@ export function PlaylistView(props: Props) {
   useEffect(() => (reveal === null ? undefined : revealItem(reveal)), [reveal]);
 
   return (
-    <div className="playlist" ref={root}>
+    <div className="page playlist" ref={root}>
       <header>
         <h1>{playlist.name}</h1>
         <span className="summary">
@@ -67,7 +67,7 @@ export function PlaylistView(props: Props) {
         </span>
       </header>
       {playlist.missing > 0 && (
-        <p className="playlist-note">
+        <p className="page-note">
           Missing videos were moved, deleted, or are in a folder that is not in pixtag now. They
           return to their place once pixtag finds them again.
         </p>

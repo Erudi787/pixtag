@@ -14,7 +14,7 @@ A desktop photo and video viewer for tagging, filtering and batch-renaming local
 - [x] **6. Batch rename:** replace, prefix, suffix or insert, with number or letter counters, live preview, conflict checks and undo
 - [x] **7. Videos:** play, seek, change speed, zoom, unwrap VR videos, and list them with or without photos
 - [x] **8. Playlists:** play videos in your own order, with loop, shuffle and a queue, and continue where you left off
-- [ ] **9. Polish:** folder watching, missing-file handling, configurable data location
+- [x] **9. Polish:** notice changes in folders by itself, clear up missing files, and choose where data is stored
 
 ## Design
 
@@ -38,11 +38,17 @@ Removing a folder from pixtag keeps its tags in the database, so they return if 
 
 ## Filtering and sorting
 
-Tick tags in the left panel to show only the photos and folders that have them, in the open folder and its subfolders. With two or more tags, choose whether to match all or any of them. Folder counts then show how much matches inside.
+The left panel lists the tags that are used in the open folder and its subfolders. Tick some to show only the photos and folders that have them. With two or more tags, choose whether to match all or any of them. Folder counts then show how much matches inside.
 
 To see only photos or only videos, use the list next to the sort order. It works together with tags.
 
 Photos are sorted by name unless you pick another order, which pixtag remembers. Photos without a camera date use the date the file was last modified.
+
+## Changes on disk
+
+pixtag notices when files in your folders are added, moved, renamed, edited or deleted, and catches up a few seconds later. It also checks each folder when it starts. **Rescan** is there for drives that were not connected, network drives that do not report changes, and to try failed previews again.
+
+Files that are gone appear under **Missing files** in the left panel. pixtag keeps their tags and places in playlists: if you moved them, add the folder they are in now and they are recognized. If they are gone for good, **Forget** clears what pixtag knows about them. It never deletes a file, and leaves alone what is back or on a drive that is not connected. Files of folders that you removed from pixtag are not listed.
 
 ## Batch rename
 
@@ -123,13 +129,17 @@ Video previews and lengths come from Windows. If a video shows "No preview", res
 
 ## Where data is stored
 
-The database and thumbnails go in the operating system's local app data folder. To keep them elsewhere, such as on a bigger drive, create `.pixtag/config.json` in your home folder and restart the app:
+The database and thumbnails go in the operating system's local app data folder. To keep them elsewhere, such as on a bigger drive, click **Data location** in the left panel and choose a folder.
+
+pixtag copies its data there, checks the copy, and then switches. The old folder stays until you delete it. If the chosen folder already has a pixtag library, pixtag opens that one instead.
+
+The choice is saved in `.pixtag/config.json` in your home folder:
 
 ```json
 { "dataDir": "D:\\pixtag-data" }
 ```
 
-The `PIXTAG_DATA_DIR` environment variable overrides this, which is handy for testing. If the folder is unavailable, pixtag says so instead of opening an empty library.
+The `PIXTAG_DATA_DIR` environment variable overrides this, which is handy for testing. If the folder is unavailable, pixtag says so instead of opening an empty library. `PIXTAG_CONFIG_DIR` moves the config file itself, also for testing.
 
 Thumbnails are made once per photo and kept in the `thumbs` folder there, even after you remove a folder from pixtag, so adding it again takes seconds. You can delete `thumbs` to free space while pixtag is closed; rescanning a folder makes its thumbnails again.
 

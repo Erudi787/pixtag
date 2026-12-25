@@ -28,6 +28,8 @@ use walkdir::{DirEntry, WalkDir};
 pub enum Stage {
     Reading,
     Thumbnails,
+    /// Not part of a scan, but of moving the library.
+    Copying,
 }
 
 #[derive(Serialize, Clone, Copy, Debug)]
@@ -84,9 +86,11 @@ struct Walk {
     failed: usize,
 }
 
+/// With `retry_failed`, tries again to make thumbnails that failed before.
 pub fn scan(
     library: &Library,
     root_id: i64,
+    retry_failed: bool,
     on_progress: &(dyn Fn(Progress) + Sync),
 ) -> Result<Summary> {
     let _busy = library.begin_exclusive()?;
@@ -124,20 +128,34 @@ pub fn scan(
         &mut summary,
         on_progress,
     )?;
-    make_thumbnails(library, &pool, root_id, &mut summary, on_progress)?;
+    make_thumbnails(
+        library,
+        &pool,
+        root_id,
+        retry_failed,
+        &mut summary,
+        on_progress,
+    )?;
     Ok(summary)
+}
+
+/// Whether to leave out a folder below the root: hidden ones, those of Windows,
+/// and pixtag's own.
+pub fn is_skipped(folder: &Path, data_dir: &Path) -> bool {
+    let name = folder.file_name().unwrap_or_default().to_string_lossy();
+    name.starts_with('.')
+        || name.eq_ignore_ascii_case("$RECYCLE.BIN")
+        || name.eq_ignore_ascii_case("System Volume Information")
+        || path_key(folder) == path_key(data_dir)
+        // Left behind when the library was moved out of here.
+        || (name.eq_ignore_ascii_case("thumbs")
+            && folder.parent().is_some_and(crate::storage::is_library))
 }
 
 fn walk(root: &Path, data_dir: &Path) -> Walk {
     let mut out = Walk::default();
     let enter = |entry: &DirEntry| {
-        let name = entry.file_name().to_string_lossy();
-        entry.depth() == 0
-            || !entry.file_type().is_dir()
-            || !(name.starts_with('.')
-                || name.eq_ignore_ascii_case("$RECYCLE.BIN")
-                || name.eq_ignore_ascii_case("System Volume Information")
-                || path_key(entry.path()) == path_key(data_dir))
+        entry.depth() == 0 || !entry.file_type().is_dir() || !is_skipped(entry.path(), data_dir)
     };
     for entry in WalkDir::new(root).into_iter().filter_entry(enter) {
         let entry = match entry {
@@ -490,6 +508,7 @@ fn make_thumbnails(
     library: &Library,
     pool: &rayon::ThreadPool,
     root_id: i64,
+    retry_failed: bool,
     summary: &mut Summary,
     on_progress: &(dyn Fn(Progress) + Sync),
 ) -> Result<()> {
@@ -497,9 +516,10 @@ fn make_thumbnails(
         .conn()
         .prepare(&format!(
             "{SUBTREE} SELECT id, path, file_hash, thumb FROM photos
-             WHERE missing = 0 AND folder_id IN (SELECT id FROM sub) {DISPLAY_ORDER}"
+             WHERE missing = 0 AND folder_id IN (SELECT id FROM sub)
+                 AND (?2 OR thumb_error IS NULL) {DISPLAY_ORDER}"
         ))?
-        .query_map([root_id], |r| {
+        .query_map(params![root_id, retry_failed], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -573,7 +593,7 @@ fn name(found: &Found) -> String {
 }
 
 /// True only when the file is really gone, not when its drive is unplugged.
-fn is_gone(path: &Path) -> bool {
+pub fn is_gone(path: &Path) -> bool {
     let drive_available = path.ancestors().last().is_some_and(Path::exists);
     drive_available && matches!(path.try_exists(), Ok(false))
 }

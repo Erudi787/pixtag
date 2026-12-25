@@ -16,6 +16,8 @@ pub struct Tag {
     pub name: String,
     /// How many photos and folders in the library have it.
     pub uses: i64,
+    /// How many of those are inside the open folder.
+    pub uses_here: i64,
 }
 
 /// What to tag.
@@ -27,23 +29,35 @@ pub struct Targets {
 }
 
 impl Library {
-    pub fn tags(&self) -> Result<Vec<Tag>> {
+    /// All tags, with counts for the open folder, or `None` for the whole library.
+    pub fn tags(&self, folder_id: Option<i64>) -> Result<Vec<Tag>> {
         let conn = self.conn();
         let tags = conn
             .prepare(&format!(
-                "{SHOWN_FOLDERS}
+                "{SHOWN_FOLDERS},
+                 sub(id) AS (SELECT ?1 UNION ALL
+                     SELECT f.id FROM folders f JOIN sub ON f.parent_id = sub.id)
                  SELECT id, name,
                      (SELECT count(*) FROM photo_tags JOIN photos p ON p.id = photo_id
                       WHERE tag_id = tags.id AND p.missing = 0)
                      + (SELECT count(*) FROM folder_tags
-                        WHERE tag_id = tags.id AND folder_id IN (SELECT id FROM shown))
+                        WHERE tag_id = tags.id AND folder_id IN (SELECT id FROM shown)),
+                     (SELECT count(*) FROM photo_tags JOIN photos p ON p.id = photo_id
+                      WHERE tag_id = tags.id AND p.missing = 0
+                          AND p.folder_id IN (SELECT id FROM sub))
+                     + (SELECT count(*) FROM folder_tags
+                        WHERE tag_id = tags.id AND folder_id <> ?1
+                            AND folder_id IN (SELECT id FROM sub)
+                            AND folder_id IN (SELECT id FROM shown))
                  FROM tags ORDER BY name COLLATE NATURAL_ORDER"
             ))?
-            .query_map([], |r| {
+            .query_map([folder_id], |r| {
+                let uses = r.get(2)?;
                 Ok(Tag {
                     id: r.get(0)?,
                     name: r.get(1)?,
-                    uses: r.get(2)?,
+                    uses,
+                    uses_here: if folder_id.is_some() { r.get(3)? } else { uses },
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -132,7 +146,7 @@ fn find_tag(conn: &Connection, name: &str) -> Result<Option<i64>> {
     Ok(None)
 }
 
-fn delete_if_unused(conn: &Connection, tag_id: i64) -> Result<()> {
+pub fn delete_if_unused(conn: &Connection, tag_id: i64) -> Result<()> {
     conn.execute(
         "DELETE FROM tags WHERE id = ?1
              AND NOT EXISTS (SELECT 1 FROM photo_tags WHERE tag_id = ?1)

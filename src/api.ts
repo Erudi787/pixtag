@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 
-// These mirror the Rust types in src-tauri/src/library.rs, image_file.rs, playlists.rs, rename.rs,
-// scan.rs and tags.rs.
+// These mirror the Rust types in src-tauri/src/library.rs, image_file.rs, missing.rs, playlists.rs,
+// rename.rs, scan.rs, storage.rs and tags.rs, and in lib.rs.
 
 export interface Folder {
   id: number;
@@ -50,11 +50,33 @@ export interface Playlist {
 
 export type PlaylistItem = Photo & { itemId: number };
 
+export interface DataLocation {
+  path: string;
+  /** Set by an environment variable, so it cannot be changed in the app. */
+  isFixed: boolean;
+  /** Whether the library there is open. */
+  isOpen: boolean;
+  bytes: number;
+}
+
+export interface Destination {
+  path: string;
+  /** Whether a pixtag library is there already. */
+  existing: boolean;
+}
+
+/** A file that is gone from a folder in the library. */
+export type MissingFile = Photo & {
+  inPlaylist: boolean;
+};
+
 export interface Tag {
   id: number;
   name: string;
   /** How many photos and folders in the library have it. */
   uses: number;
+  /** How many of those are inside the open folder. */
+  usesHere: number;
 }
 
 /** Shows only one kind of file, and only what has these tags if there are any. */
@@ -115,7 +137,7 @@ export interface PhotoDetails {
 }
 
 export interface ScanProgress {
-  stage: "reading" | "thumbnails";
+  stage: "reading" | "thumbnails" | "copying";
   done: number;
   total: number;
 }
@@ -135,7 +157,8 @@ export const api = {
   listFolders: (filter: Filter) => invoke<Folder[]>("list_folders", { filter }),
   listPhotos: (query: Query) => invoke<Photo[]>("list_photos", { query }),
   photoDetails: (id: number) => invoke<PhotoDetails>("photo_details", { id }),
-  listTags: () => invoke<Tag[]>("list_tags"),
+  /** Counts uses in this folder, or null for the whole library. */
+  listTags: (folderId: number | null) => invoke<Tag[]>("list_tags", { folderId }),
   addTag: (targets: Targets, name: string) => invoke<void>("add_tag", { targets, name }),
   removeTag: (targets: Targets, tagId: number) => invoke<void>("remove_tag", { targets, tagId }),
   listPlaylists: () => invoke<Playlist[]>("list_playlists"),
@@ -150,6 +173,17 @@ export const api = {
   reorderPlaylist: (id: number, itemIds: number[]) =>
     invoke<void>("reorder_playlist", { id, itemIds }),
   setResume: (photoId: number, ms: number | null) => invoke<void>("set_resume", { photoId, ms }),
+  countMissing: () => invoke<number>("count_missing"),
+  missingFiles: () => invoke<MissingFile[]>("missing_files"),
+  /** `kept` counts files that are back, or on a drive that is not connected. */
+  forgetMissing: (ids: number[]) =>
+    invoke<{ forgotten: number; kept: number }>("forget_missing", { ids }),
+  dataLocation: () => invoke<DataLocation>("data_location"),
+  /** Finds the folder to use when the user picks this one. Changes nothing. */
+  checkDataLocation: (path: string) => invoke<Destination>("check_data_location", { path }),
+  /** Preferences are what `localStorage` has, to bring along. */
+  setDataLocation: (destination: Destination, preferences: Record<string, string>) =>
+    invoke<void>("set_data_location", { ...destination, preferences }),
   checkRename: (renames: Rename[]) => invoke<RenameProblem[]>("check_rename", { renames }),
   renamePhotos: (renames: Rename[]) => invoke<Renamed>("rename_photos", { renames }),
   lastRename: (folderId: number) => invoke<Renamed | null>("last_rename", { folderId }),
@@ -157,5 +191,7 @@ export const api = {
   openInDefaultApp: (id: number) => invoke<void>("open_in_default_app", { id }),
   addFolder: (path: string) => invoke<number>("add_folder", { path }),
   removeFolder: (id: number) => invoke<void>("remove_folder", { id }),
-  scanFolder: (id: number) => invoke<ScanSummary>("scan_folder", { id }),
+  /** With `retryFailed`, tries again to make thumbnails that failed before. */
+  scanFolder: (id: number, retryFailed: boolean) =>
+    invoke<ScanSummary>("scan_folder", { id, retryFailed }),
 };

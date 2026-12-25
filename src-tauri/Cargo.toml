@@ -31,6 +31,7 @@ rusqlite = { version = "0.44.0", features = ["bundled", "collation"] }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
 webp = { version = "0.3.1", default-features = false }
 renamore = "0.3.2"
+notify = "8"
 open = { version = "5", features = ["shellexecute-on-windows"] }
 
 # For video previews.

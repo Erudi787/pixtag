@@ -23,7 +23,7 @@ impl Fixture {
         }
         let library = Library::open(&dir.path().join("data")).unwrap();
         let root = library.add_root(&folder).unwrap();
-        scan(&library, root, &|_| {}).unwrap();
+        scan(&library, root, true, &|_| {}).unwrap();
         Self {
             dir,
             folder,
@@ -121,7 +121,7 @@ fn photos_can_trade_names_and_keep_their_tags() {
     assert_eq!(tagged(&f), "b.jpg");
 
     // The next scan has nothing left to find out.
-    let summary = scan(&f.library, f.root, &|_| {}).unwrap();
+    let summary = scan(&f.library, f.root, true, &|_| {}).unwrap();
     assert_eq!((summary.moved, summary.added, summary.missing), (0, 0, 0));
     assert_eq!(tagged(&f), "b.jpg");
 }
@@ -152,7 +152,7 @@ fn undo_refuses_when_something_is_in_the_way() {
     assert!(error.contains("already exists"), "{error}");
     fs::remove_file(f.folder.join("a.jpg")).unwrap();
     fs::rename(f.folder.join("2.jpg"), f.folder.join("3.jpg")).unwrap();
-    scan(&f.library, f.root, &|_| {}).unwrap();
+    scan(&f.library, f.root, true, &|_| {}).unwrap();
     assert!(f.library.undo_rename(batch.batch).is_err());
     f.expect(&[("1.jpg", "a.jpg"), ("3.jpg", "b.jpg")]);
 }
@@ -199,7 +199,7 @@ fn photos_from_different_folders_are_refused() {
     let f = Fixture::new(&["a.jpg"]);
     fs::create_dir(f.folder.join("Sub")).unwrap();
     fs::write(f.folder.join("Sub/b.jpg"), "b").unwrap();
-    scan(&f.library, f.root, &|_| {}).unwrap();
+    scan(&f.library, f.root, true, &|_| {}).unwrap();
     assert!(f.rename(&[("a.jpg", "1.jpg"), ("b.jpg", "2.jpg")]).is_err());
     assert_eq!(f.library.folders(&Filter::default()).unwrap().len(), 2);
 }
@@ -256,7 +256,7 @@ fn recovers_from_a_crash_at_any_point() {
         let f = f.restart();
         f.expect(if step > 3 { &AFTER } else { &BEFORE });
         assert_eq!(f.library.last_rename(f.root).unwrap().is_some(), step > 3);
-        let summary = scan(&f.library, f.root, &|_| {}).unwrap();
+        let summary = scan(&f.library, f.root, true, &|_| {}).unwrap();
         assert_eq!((summary.moved, summary.added, summary.missing), (0, 0, 0));
     }
 }
@@ -270,6 +270,6 @@ fn recovery_waits_for_an_unavailable_folder() {
     fs::rename(&f.folder, &away).unwrap();
     let f = f.restart();
     fs::rename(&away, &f.folder).unwrap();
-    scan(&f.library, f.root, &|_| {}).unwrap();
+    scan(&f.library, f.root, true, &|_| {}).unwrap();
     f.expect(&BEFORE);
 }

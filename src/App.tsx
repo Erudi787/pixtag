@@ -12,6 +12,7 @@ import { confirm, open } from "@tauri-apps/plugin-dialog";
 import {
   api,
   type Folder,
+  type MissingFile,
   type Photo,
   type Playlist,
   type PlaylistItem,
@@ -22,6 +23,8 @@ import {
   type Sort,
 } from "./api";
 import { ContextMenu } from "./components/ContextMenu";
+import { DataDialog } from "./components/DataDialog";
+import { MissingFiles } from "./components/MissingFiles";
 import { NameDialog } from "./components/NameDialog";
 import { PhotoGrid } from "./components/PhotoGrid";
 import { PlaylistPicker } from "./components/PlaylistPicker";
@@ -34,6 +37,7 @@ import {
   buildTree,
   countFiles,
   describeScan,
+  hasChanges,
   flatten,
   folderName,
   parentPath,
@@ -88,10 +92,16 @@ export default function App() {
   const [playlistItems, setPlaylistItems] = useState<{ of: number; items: PlaylistItem[] } | null>(
     null,
   );
+  const [missingCount, setMissingCount] = useState(0);
+  /** Whether the missing files are shown instead of a folder. */
+  const [showsMissing, setShowsMissing] = useState(false);
+  const [missingFiles, setMissingFiles] = useState<MissingFile[] | null>(null);
   /** Videos to choose a playlist for. */
   const [adding, setAdding] = useState<number[] | null>(null);
   /** The playlist to name, or null for a new one. */
   const [naming, setNaming] = useState<{ playlist: Playlist | null } | null>(null);
+  /** Whether the window about the data location is open. */
+  const [locating, setLocating] = useState(false);
   /** What a right-click was on. */
   const [menu, setMenu] = useState<{ key: string; x: number; y: number } | null>(null);
   const [viewing, setViewing] = useState<Photo | null>(null);
@@ -102,6 +112,8 @@ export default function App() {
   const [lastViewed, setLastViewed] = useState<Photo | null>(null);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<ScanProgress | null>(null);
+  /** Folders to scan by itself, or null until the ones in the library are known. */
+  const [outdated, setOutdated] = useState<number[] | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Bumped whenever the library changed, to load it again.
@@ -119,15 +131,25 @@ export default function App() {
     Promise.all([
       api.listFolders(filter),
       api.listPhotos(query),
-      api.listTags(),
+      api.listTags(selected),
       api.listPlaylists(),
       playlistId === null ? null : api.playlistItems(playlistId),
+      api.countMissing(),
+      showsMissing ? api.missingFiles() : null,
     ])
-      .then(([folders, photos, tags, playlists, items]) => {
+      .then(([folders, photos, tags, playlists, items, missingCount, missingFiles]) => {
         if (stale) return;
         setFolders(folders);
+        // Things may have changed while pixtag was closed.
+        setOutdated((ids) => ids ?? folders.filter((f) => f.isRoot).map((f) => f.id));
+        // Its folder may be gone, or no longer have anything in it.
+        if (selected !== null && !folders.some((folder) => folder.id === selected)) {
+          setSelected(folders.find((folder) => folder.isRoot)?.id ?? null);
+        }
         setTags(tags);
         setPlaylists(playlists);
+        setMissingCount(missingCount);
+        setMissingFiles(missingFiles);
         setPlaylistItems(items && { of: playlistId!, items });
         setLoaded({ view, photos });
         // A tag is deleted once nothing has it, which must not leave a filter behind.
@@ -143,7 +165,7 @@ export default function App() {
     return () => {
       stale = true;
     };
-  }, [selected, filter, sort, keep, view, playlistId, version]);
+  }, [selected, filter, sort, keep, view, playlistId, showsMissing, version]);
 
   useEffect(() => {
     const stop = listen<ScanProgress>("scan-progress", ({ payload }) => {
@@ -156,6 +178,37 @@ export default function App() {
     });
     return () => void stop.then((unlisten) => unlisten());
   }, [refresh]);
+
+  useEffect(() => {
+    const stop = listen<number[]>("folders-changed", ({ payload }) =>
+      setOutdated((ids) => [...new Set([...(ids ?? []), ...payload])]),
+    );
+    return () => void stop.then((unlisten) => unlisten());
+  }, []);
+
+  /** Catches up with changes on disk, only speaking up if there were any. */
+  const catchUp = useEffectEvent(async (ids: number[]) => {
+    setOutdated([]);
+    setBusy(true);
+    for (const id of ids) {
+      try {
+        const summary = await api.scanFolder(id, false);
+        if (!hasChanges(summary)) continue;
+        setError(null);
+        setUndoable(null);
+        setNotice(describeScan(summary));
+        refresh();
+      } catch {
+        // Its drive may not be connected. Rescanning says what is wrong.
+      }
+    }
+    setBusy(false);
+    setProgress(null);
+  });
+  const waiting = busy || locating || renaming !== null;
+  useEffect(() => {
+    if (outdated && outdated.length > 0 && !waiting) void catchUp(outdated);
+  }, [outdated, waiting]);
 
   /** Runs one library change at a time, reporting failures in the status bar. */
   async function run(work: () => Promise<string | null>) {
@@ -176,6 +229,7 @@ export default function App() {
 
   const openFolder = (id: number | null) => {
     setPlaylistId(null);
+    setShowsMissing(false);
     setSelected(id);
     setSelection(NOTHING);
     setKeep([]);
@@ -183,13 +237,22 @@ export default function App() {
 
   const openPlaylist = (id: number) => {
     setPlaylistId(id);
+    setShowsMissing(false);
     setLastViewed(null);
+    setSelection(NOTHING);
+    setKeep([]);
+  };
+
+  const openMissing = () => {
+    setPlaylistId(null);
+    setShowsMissing(true);
     setSelection(NOTHING);
     setKeep([]);
   };
 
   const changeFilter = (next: Filter) => {
     setPlaylistId(null);
+    setShowsMissing(false);
     setFilter(next);
     setSelection(NOTHING);
     setKeep([]);
@@ -206,7 +269,7 @@ export default function App() {
     changeFilter({ ...filter, tagIds: [] });
   };
 
-  const scan = async (id: number) => describeScan(await api.scanFolder(id));
+  const scan = async (id: number) => describeScan(await api.scanFolder(id, true));
 
   const addFolder = () =>
     run(async () => {
@@ -278,6 +341,21 @@ export default function App() {
       return `Deleted ${name}. Its videos were not touched.`;
     });
 
+  const forgetMissing = (files: MissingFile[]) =>
+    run(async () => {
+      const what = files.length === 1 ? `"${files[0].name}"` : countFiles(files);
+      const agreed = await confirm(
+        `Forget ${what}?\n\nTheir tags and places in playlists are deleted. This cannot be undone.`,
+        { title: "Forget missing files", kind: "warning", okLabel: "Forget" },
+      );
+      if (!agreed) return null;
+      const { forgotten, kept } = await api.forgetMissing(files.map((file) => file.id));
+      return (
+        `${plural(forgotten, "missing file")} forgotten.` +
+        (kept > 0 ? ` ${kept.toLocaleString()} left alone: back again, or not reachable.` : "")
+      );
+    });
+
   /** The videos among these tiles, in the order shown. */
   const videosIn = (keys: Iterable<string>) => {
     const wanted = new Set(keys);
@@ -329,9 +407,10 @@ export default function App() {
   const chosenVideos = videosIn(chosen);
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    if (editor || renaming || adding || naming || menu || viewed || event.altKey) return;
-    // Playlists have their own buttons for everything.
-    if (playlistId !== null) return;
+    if (editor || renaming || adding || naming || menu || viewed || locating) return;
+    if (event.altKey) return;
+    // These pages have their own buttons for everything.
+    if (playlistId !== null || showsMissing) return;
     const key = event.key.toLowerCase();
     const ctrl = event.ctrlKey || event.metaKey;
     const tile = document.activeElement?.closest<HTMLElement>("[data-key]")?.dataset.key;
@@ -389,9 +468,24 @@ export default function App() {
           playlist={playlistId}
           onPlaylist={openPlaylist}
           onNewPlaylist={() => setNaming({ playlist: null })}
+          missing={missingCount}
+          showsMissing={showsMissing}
+          onMissing={openMissing}
+          onData={() => setLocating(true)}
         />
         <main>
-          {playlistId !== null ? (
+          {showsMissing ? (
+            missingFiles ? (
+              <MissingFiles
+                files={missingFiles}
+                busy={busy}
+                tagNames={tagNames}
+                onForget={forgetMissing}
+              />
+            ) : (
+              <div className="empty" />
+            )
+          ) : playlistId !== null ? (
             playlist && items ? (
               <PlaylistView
                 key={playlistId}
@@ -637,6 +731,7 @@ export default function App() {
           onClose={() => setNaming(null)}
         />
       )}
+      {locating && <DataDialog progress={progress} onClose={() => setLocating(false)} />}
       {renaming && folder && (
         <RenameDialog
           {...renaming}

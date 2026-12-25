@@ -96,6 +96,11 @@ export function formatDuration(ms: number): string {
   return parts.map((part, i) => (i ? String(part).padStart(2, "0") : part)).join(":");
 }
 
+/** Whether a scan found anything that was not known yet. */
+export function hasChanges(s: ScanSummary): boolean {
+  return s.added + s.returned + s.moved + s.changed + s.missing > 0;
+}
+
 export function describeScan(s: ScanSummary): string {
   const parts = [
     s.added && `${s.added.toLocaleString()} added`,

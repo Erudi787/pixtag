@@ -264,6 +264,16 @@ button:disabled {
   background: var(--hover);
 }
 
+.data-button {
+  padding: 7px;
+  color: var(--muted);
+}
+
+.data-button:hover:enabled {
+  color: var(--text);
+  background: var(--hover);
+}
+
 /* Photos */
 
 main {
@@ -628,6 +638,31 @@ progress {
   margin: 12vh auto auto;
 }
 
+.data-dialog {
+  width: 480px;
+  margin: 12vh auto auto;
+}
+
+.data-dialog b {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.data-path {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 8px 10px;
+  background: var(--panel);
+  border-radius: 6px;
+}
+
+.data-path span {
+  flex: none;
+  color: var(--muted);
+}
+
 .tag-editor[data-dark] {
   color-scheme: dark;
 }
@@ -638,6 +673,7 @@ progress {
 
 .tag-editor-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   padding: 16px;
 }
@@ -707,6 +743,7 @@ progress {
 }
 
 .tag-error {
+  overflow-wrap: anywhere;
   color: var(--error);
 }
 
@@ -815,14 +852,16 @@ progress {
   user-select: none;
 }
 
-.reorder-list ol {
+.reorder-list ol,
+.rows ul {
   position: relative;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.reorder-list li {
+.reorder-list li,
+.rows li {
   position: absolute;
   inset: 0 0 auto;
   display: flex;
@@ -924,11 +963,56 @@ progress {
   text-decoration: underline;
 }
 
-.playlist {
+.page {
   display: flex;
   flex: 1;
   flex-direction: column;
   min-height: 0;
+}
+
+.rows {
+  flex: 1;
+  min-height: 0;
+  padding: 8px;
+  overflow-y: auto;
+}
+
+.rows li {
+  gap: 12px;
+  padding: 0 8px;
+  cursor: default;
+}
+
+.rows :is(img, .no-image) {
+  flex: none;
+  width: 78px;
+  height: 46px;
+  background: var(--panel);
+  border-radius: 3px;
+  object-fit: cover;
+}
+
+.rows button {
+  flex: none;
+  padding: 5px 10px;
+}
+
+.rows button:hover:enabled {
+  background: var(--hover);
+}
+
+.uses {
+  flex: 0 1 auto;
+  max-width: 35%;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.missing-row {
+  margin-top: 8px;
 }
 
 .playlist .reorder-list {
@@ -943,7 +1027,7 @@ progress {
   border-radius: 6px;
 }
 
-.playlist-note {
+.page-note {
   padding: 8px 16px;
   color: var(--muted);
   border-bottom: 1px solid var(--line);

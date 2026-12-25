@@ -39,7 +39,9 @@ export function TagEditor({ title, targets, current, tags, dark, onChanged, onCl
 
   const typed = text.trim().toLowerCase();
   const suggestions = tags
-    .filter((tag) => uses.get(tag.id) !== current.length && tag.name.toLowerCase().includes(typed))
+    // Some tags are only kept for folders that were removed.
+    .filter((tag) => tag.uses > 0 && uses.get(tag.id) !== current.length)
+    .filter((tag) => tag.name.toLowerCase().includes(typed))
     .sort((a, b) => rank(a, typed) - rank(b, typed) || b.uses - a.uses)
     .slice(0, MAX_SUGGESTIONS);
 

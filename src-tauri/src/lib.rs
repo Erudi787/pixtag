@@ -2,29 +2,71 @@ mod config;
 mod db;
 mod image_file;
 mod library;
+mod missing;
 mod natural;
 mod playlists;
 mod rename;
 mod scan;
+mod storage;
 mod tags;
 mod video;
+mod watch;
 
 use library::{Filter, Folder, Library, Photo, PhotoDetails, Query};
+use missing::{Forgotten, MissingFile};
 use playlists::{Item, Playlist};
 use rename::{Problem, Rename, Renamed};
 use scan::{Progress, Summary};
+use serde::Serialize;
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
+use storage::Destination;
 use tags::{Tag, Targets};
 use tauri::http::{Request, Response, StatusCode, header};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindowBuilder};
+use watch::FolderWatch;
 
 /// Holds the startup error if the library could not be opened, so the window
 /// can still open and explain the problem.
-struct LibraryState(Result<Arc<Library>, String>);
+struct LibraryState(RwLock<Result<Opened, String>>);
+
+#[derive(Clone)]
+struct Opened {
+    library: Arc<Library>,
+    /// Missing if the system cannot tell about changes. Rescanning still works.
+    watch: Option<Arc<FolderWatch>>,
+}
+
+impl Opened {
+    fn new(library: Library, app: &AppHandle) -> Self {
+        let library = Arc::new(library);
+        let app = app.clone();
+        let watch = FolderWatch::start(library.clone(), move |ids| {
+            let _ = app.emit("folders-changed", ids);
+        });
+        Self {
+            library,
+            watch: watch.ok().map(Arc::new),
+        }
+    }
+
+    /// To call when folders were added or removed, or can be reached again.
+    fn update_watch(&self) {
+        if let Some(watch) = &self.watch {
+            let _ = watch.update();
+        }
+    }
+}
+
+impl LibraryState {
+    fn opened(&self) -> CommandResult<Opened> {
+        self.0.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
 
 type CommandResult<T> = Result<T, String>;
 
@@ -37,8 +79,14 @@ async fn run_on_library<T: Send + 'static>(
     state: State<'_, LibraryState>,
     work: impl FnOnce(&Library) -> anyhow::Result<T> + Send + 'static,
 ) -> CommandResult<T> {
-    let library = state.0.clone()?;
-    tauri::async_runtime::spawn_blocking(move || work(&library).map_err(text))
+    let opened = state.opened()?;
+    in_background(move || work(&opened.library)).await
+}
+
+async fn in_background<T: Send + 'static>(
+    work: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
+) -> CommandResult<T> {
+    tauri::async_runtime::spawn_blocking(move || work().map_err(text))
         .await
         .map_err(|error| error.to_string())?
 }
@@ -71,8 +119,11 @@ async fn open_in_default_app(state: State<'_, LibraryState>, id: i64) -> Command
 }
 
 #[tauri::command]
-async fn list_tags(state: State<'_, LibraryState>) -> CommandResult<Vec<Tag>> {
-    run_on_library(state, |library| library.tags()).await
+async fn list_tags(
+    state: State<'_, LibraryState>,
+    folder_id: Option<i64>,
+) -> CommandResult<Vec<Tag>> {
+    run_on_library(state, move |library| library.tags(folder_id)).await
 }
 
 #[tauri::command]
@@ -161,6 +212,21 @@ async fn set_resume(
 }
 
 #[tauri::command]
+async fn count_missing(state: State<'_, LibraryState>) -> CommandResult<i64> {
+    run_on_library(state, |library| library.count_missing()).await
+}
+
+#[tauri::command]
+async fn missing_files(state: State<'_, LibraryState>) -> CommandResult<Vec<MissingFile>> {
+    run_on_library(state, |library| library.missing_files()).await
+}
+
+#[tauri::command]
+async fn forget_missing(state: State<'_, LibraryState>, ids: Vec<i64>) -> CommandResult<Forgotten> {
+    run_on_library(state, move |library| library.forget_missing(&ids)).await
+}
+
+#[tauri::command]
 async fn check_rename(
     state: State<'_, LibraryState>,
     renames: Vec<Rename>,
@@ -191,12 +257,37 @@ async fn undo_rename(state: State<'_, LibraryState>, batch: i64) -> CommandResul
 
 #[tauri::command]
 async fn add_folder(state: State<'_, LibraryState>, path: PathBuf) -> CommandResult<i64> {
-    run_on_library(state, move |library| library.add_root(&path)).await
+    let opened = state.opened()?;
+    in_background(move || {
+        let id = opened.library.add_root(&path)?;
+        opened.update_watch();
+        Ok(id)
+    })
+    .await
 }
 
 #[tauri::command]
 async fn remove_folder(state: State<'_, LibraryState>, id: i64) -> CommandResult<()> {
-    run_on_library(state, move |library| library.remove_root(id)).await
+    let opened = state.opened()?;
+    in_background(move || {
+        opened.library.remove_root(id)?;
+        opened.update_watch();
+        Ok(())
+    })
+    .await
+}
+
+/// Tells the window about progress, but not too often.
+fn throttled(app: &AppHandle) -> impl Fn(Progress) + Sync {
+    let last = Mutex::new(None::<Instant>);
+    move |progress| {
+        let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
+        let due = last.is_none_or(|at| at.elapsed() >= Duration::from_millis(100));
+        if due || progress.done == progress.total {
+            *last = Some(Instant::now());
+            let _ = app.emit("scan-progress", progress);
+        }
+    }
 }
 
 #[tauri::command]
@@ -204,18 +295,107 @@ async fn scan_folder(
     app: AppHandle,
     state: State<'_, LibraryState>,
     id: i64,
+    retry_failed: bool,
 ) -> CommandResult<Summary> {
-    run_on_library(state, move |library| {
-        let last = Mutex::new(None::<Instant>);
-        let on_progress = |progress: Progress| {
-            let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
-            let due = last.is_none_or(|at| at.elapsed() >= Duration::from_millis(100));
-            if due || progress.done == progress.total {
-                *last = Some(Instant::now());
-                let _ = app.emit("scan-progress", progress);
-            }
+    let opened = state.opened()?;
+    in_background(move || {
+        let summary = scan::scan(&opened.library, id, retry_failed, &throttled(&app))?;
+        opened.update_watch();
+        Ok(summary)
+    })
+    .await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DataLocation {
+    path: PathBuf,
+    /// Set by `PIXTAG_DATA_DIR`, so it cannot be changed here.
+    is_fixed: bool,
+    /// Whether the library there is open. If not, there is nothing to copy.
+    is_open: bool,
+    /// How much there is to copy.
+    bytes: u64,
+}
+
+#[tauri::command]
+async fn data_location(
+    app: AppHandle,
+    state: State<'_, LibraryState>,
+) -> CommandResult<DataLocation> {
+    let opened = state.opened().ok();
+    in_background(move || {
+        let path = match &opened {
+            Some(opened) => opened.library.data_dir.clone(),
+            None => data_dir(&app)?,
         };
-        scan::scan(library, id, &on_progress)
+        Ok(DataLocation {
+            is_fixed: config::data_dir_override().is_some(),
+            is_open: opened.is_some(),
+            bytes: storage::size(&path),
+            path,
+        })
+    })
+    .await
+}
+
+/// Tells which folder would be used, before anything is done.
+#[tauri::command]
+async fn check_data_location(
+    state: State<'_, LibraryState>,
+    path: PathBuf,
+) -> CommandResult<Destination> {
+    let opened = state.opened().ok();
+    in_background(move || {
+        let current = opened.as_ref().map(|opened| &*opened.library.data_dir);
+        storage::destination(&path, current)
+    })
+    .await
+}
+
+/// Keeps pixtag's data in another folder from now on. The open library is copied
+/// there, unless that folder has one already, which is opened instead.
+#[tauri::command]
+async fn set_data_location(
+    app: AppHandle,
+    state: State<'_, LibraryState>,
+    path: PathBuf,
+    existing: bool,
+    preferences: HashMap<String, String>,
+) -> CommandResult<()> {
+    let opened = state.opened().ok();
+    in_background(move || {
+        anyhow::ensure!(
+            config::data_dir_override().is_none(),
+            "PIXTAG_DATA_DIR decides where the data is"
+        );
+        let switch = |library: Library| {
+            allow_thumbs(&app, &library)?;
+            config::set_data_dir(&config_dir(&app)?, &library.data_dir)?;
+            let state = app.state::<LibraryState>();
+            let opened = Opened::new(library, &app);
+            *state.0.write().unwrap_or_else(|e| e.into_inner()) = Ok(opened);
+            Ok(())
+        };
+        let current = opened.as_ref().map(|opened| &*opened.library);
+        let found = storage::destination(&path, current.map(|library| &*library.data_dir))?;
+        anyhow::ensure!(
+            found.path == path && found.existing == existing,
+            "{} has changed. Choose the folder again",
+            path.display()
+        );
+        match current {
+            Some(library) if !existing => {
+                let on_progress = throttled(&app);
+                storage::copy_library(library, &path, &preferences, &on_progress, switch)
+            }
+            Some(library) => {
+                // Not while a scan or rename is running.
+                let _busy = library.begin_exclusive()?;
+                switch(Library::open(&path)?)
+            }
+            None => switch(Library::open(&path)?),
+        }
     })
     .await
 }
@@ -229,8 +409,8 @@ const CHUNK: u64 = 2 * 1024 * 1024;
 fn serve_file(app: &AppHandle, request: &Request<Vec<u8>>) -> anyhow::Result<Response<Vec<u8>>> {
     let id = request.uri().path().trim_start_matches('/').parse()?;
     let state = app.state::<LibraryState>();
-    let library = state.0.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?;
-    let path = library.photo_path(id)?;
+    let opened = state.opened().map_err(anyhow::Error::msg)?;
+    let path = opened.library.photo_path(id)?;
     // Do not fill the disk with second copies of the user's files.
     let response = Response::builder().header(header::CACHE_CONTROL, "no-store");
     if !video::is_video(&path) {
@@ -270,16 +450,28 @@ fn not_found() -> Response<Vec<u8>> {
     response
 }
 
-fn open_library(app: &tauri::App) -> anyhow::Result<Library> {
-    let paths = app.path();
-    let data_dir = config::data_dir(
-        &paths.home_dir()?.join(".pixtag"),
-        paths.app_local_data_dir()?,
-    )?;
-    let library = Library::open(&data_dir)?;
-    app.asset_protocol_scope()
-        .allow_directory(&library.thumbs_dir, false)?;
+/// `PIXTAG_CONFIG_DIR` is for testing.
+fn config_dir(app: &AppHandle) -> anyhow::Result<PathBuf> {
+    match std::env::var_os("PIXTAG_CONFIG_DIR") {
+        Some(dir) => Ok(dir.into()),
+        None => Ok(app.path().home_dir()?.join(".pixtag")),
+    }
+}
+
+fn data_dir(app: &AppHandle) -> anyhow::Result<PathBuf> {
+    config::data_dir(&config_dir(app)?, app.path().app_local_data_dir()?)
+}
+
+fn open_library(app: &AppHandle) -> anyhow::Result<Library> {
+    let library = Library::open(&data_dir(app)?)?;
+    allow_thumbs(app, &library)?;
     Ok(library)
+}
+
+/// Lets the window show the library's thumbnails.
+fn allow_thumbs(app: &AppHandle, library: &Library) -> anyhow::Result<()> {
+    let scope = app.asset_protocol_scope();
+    Ok(scope.allow_directory(&library.thumbs_dir, false)?)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -309,23 +501,33 @@ pub fn run() {
             remove_from_playlist,
             reorder_playlist,
             set_resume,
+            count_missing,
+            missing_files,
+            forget_missing,
             check_rename,
             rename_photos,
             last_rename,
             undo_rename,
             add_folder,
             remove_folder,
-            scan_folder
+            scan_folder,
+            data_location,
+            check_data_location,
+            set_data_location
         ])
         .setup(|app| {
-            let library = open_library(app);
+            let library = open_library(app.handle());
             let mut window =
                 WebviewWindowBuilder::from_config(app.handle(), &app.config().app.windows[0])?;
             if let Ok(library) = &library {
                 // Keeps the browser cache off the system drive too.
                 window = window.data_directory(library.data_dir.join("webview"));
+                if let Some(script) = storage::take_preferences(&library.data_dir) {
+                    window = window.initialization_script(script);
+                }
             }
-            app.manage(LibraryState(library.map(Arc::new).map_err(text)));
+            let opened = library.map(|library| Opened::new(library, app.handle()));
+            app.manage(LibraryState(RwLock::new(opened.map_err(text))));
             window.build()?;
             Ok(())
         })

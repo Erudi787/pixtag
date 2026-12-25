@@ -201,6 +201,21 @@ impl Library {
         }
     }
 
+    /// The folders that were added to the library, with their ids.
+    pub fn roots(&self) -> Result<Vec<(i64, PathBuf)>> {
+        roots(&self.conn())
+    }
+
+    /// Whether this is, or was, a folder with photos.
+    pub fn has_folder(&self, path: &Path) -> bool {
+        let known = |conn: &Connection| -> Result<bool> {
+            Ok(conn
+                .prepare("SELECT 1 FROM folders WHERE path = ?1")?
+                .exists([to_text(path)?])?)
+        };
+        known(&self.conn()).unwrap_or(false)
+    }
+
     pub fn add_root(&self, path: &Path) -> Result<i64> {
         let _busy = self.begin_exclusive()?;
         if !path.is_absolute() || !path.is_dir() {

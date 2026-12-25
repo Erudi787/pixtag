@@ -21,13 +21,20 @@ interface Props {
   playlist: number | null;
   onPlaylist: (id: number) => void;
   onNewPlaylist: () => void;
+  /** How many files are gone from the folders. */
+  missing: number;
+  /** Whether the missing files are shown, instead of a folder. */
+  showsMissing: boolean;
+  onMissing: () => void;
+  onData: () => void;
 }
 
 export function Sidebar(props: Props) {
   const { tree, busy, onSelect, onAdd, onRescan, onRemove, onTag } = props;
   const { tags, filter, onFilter, playlists, playlist, onPlaylist, onNewPlaylist } = props;
-  /** Undefined while a playlist is open, as no folder is then. */
-  const selected = playlist === null ? props.selected : undefined;
+  const { missing, showsMissing, onMissing, onData } = props;
+  /** Undefined while something else is open instead of a folder. */
+  const selected = playlist === null && !showsMissing ? props.selected : undefined;
   const filtering = filter.tagIds.length > 0;
   const [collapsed, setCollapsed] = useState<ReadonlySet<number>>(new Set());
   /** What opening the folder shows: its photos, or what matches the filter. */
@@ -112,10 +119,26 @@ export function Sidebar(props: Props) {
         <span className="count">{total.toLocaleString()}</span>
       </div>
       <ul className="tree">{tree.map((node) => renderNode(node, 0))}</ul>
+      {(missing > 0 || showsMissing) && (
+        <div className="folder missing-row" data-selected={showsMissing || undefined}>
+          <span className="twisty" />
+          <button
+            className="folder-name"
+            aria-current={showsMissing || undefined}
+            onClick={onMissing}
+          >
+            Missing files
+          </button>
+          <span className="count">{missing.toLocaleString()}</span>
+        </div>
+      )}
       <Playlists playlists={playlists} open={playlist} onOpen={onPlaylist} onNew={onNewPlaylist} />
       <TagFilter tags={tags} filter={filter} onChange={onFilter} />
       <button className="add-folder" disabled={busy} onClick={onAdd}>
         Add folder
+      </button>
+      <button className="data-button" disabled={busy} onClick={onData}>
+        Data location
       </button>
     </nav>
   );

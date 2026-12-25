@@ -31,7 +31,7 @@ impl Fixture {
     }
 
     fn scan(&self, id: i64) -> Summary {
-        scan(&self.library, id, &|_| {}).unwrap()
+        scan(&self.library, id, true, &|_| {}).unwrap()
     }
 
     fn photo(&self, name: &str, shade: u8) -> PathBuf {
@@ -323,7 +323,7 @@ fn unavailable_root_marks_nothing_missing() {
     let (root, _) = f.start();
     let away = f.root.with_file_name("Away");
     fs::rename(&f.root, &away).unwrap();
-    assert!(scan(&f.library, root, &|_| {}).is_err());
+    assert!(scan(&f.library, root, true, &|_| {}).is_err());
     assert_eq!(f.names(), ["a.jpg"]);
 }
 
@@ -405,8 +405,11 @@ fn does_not_index_its_own_thumbnails() {
     f.photo("a.jpg", 1);
     let library = Library::open(&f.root.join("data")).unwrap();
     let id = library.add_root(&f.root).unwrap();
-    scan(&library, id, &|_| {}).unwrap();
-    assert_eq!(scan(&library, id, &|_| {}).unwrap(), Summary::default());
+    scan(&library, id, true, &|_| {}).unwrap();
+    assert_eq!(
+        scan(&library, id, true, &|_| {}).unwrap(),
+        Summary::default()
+    );
     assert_eq!(library.photos(&Query::default()).unwrap().len(), 1);
 }
 
@@ -416,8 +419,8 @@ fn only_one_scan_runs_at_a_time() {
     f.photo("a.jpg", 1);
     let id = f.library.add_root(&f.root).unwrap();
     let nested = AtomicUsize::new(0);
-    scan(&f.library, id, &|_| {
-        assert!(scan(&f.library, id, &|_| {}).is_err());
+    scan(&f.library, id, true, &|_| {
+        assert!(scan(&f.library, id, true, &|_| {}).is_err());
         nested.fetch_add(1, Ordering::Relaxed);
     })
     .unwrap();
@@ -432,7 +435,7 @@ fn dates_are_known_before_thumbnails_appear() {
     f.photo("plain.jpg", 1);
     let id = f.library.add_root(&f.root).unwrap();
     let checked = AtomicUsize::new(0);
-    scan(&f.library, id, &|progress| {
+    scan(&f.library, id, true, &|progress| {
         if progress.stage == Stage::Thumbnails {
             let photos = f.library.photos(&Query::default()).unwrap();
             assert_eq!(photos[0].date, "2024-05-06T07:08:09");
@@ -564,7 +567,7 @@ fn tags_on(f: &Fixture, name: &str) -> Vec<String> {
             Some(folder.tag_ids.clone())
         })
         .unwrap_or_else(|| panic!("no {name}"));
-    let tags = f.library.tags().unwrap();
+    let tags = f.library.tags(None).unwrap();
     let on = |id: &i64| tags.iter().find(|t| t.id == *id).unwrap().name.clone();
     let mut names: Vec<_> = ids.iter().map(on).collect();
     names.sort();
@@ -604,7 +607,7 @@ fn tags_are_shared_reused_and_cleaned_up() {
     f.library
         .add_tag(&folder_target(&f, "Trip"), "SUMMER TRIP")
         .unwrap();
-    let tags = f.library.tags().unwrap();
+    let tags = f.library.tags(None).unwrap();
     assert_eq!(tags.len(), 1);
     assert_eq!((tags[0].name.as_str(), tags[0].uses), ("Summer Trip", 3));
     assert!(
@@ -621,7 +624,7 @@ fn tags_are_shared_reused_and_cleaned_up() {
     f.library
         .remove_tag(&folder_target(&f, "Trip"), tags[0].id)
         .unwrap();
-    assert_eq!(f.library.tags().unwrap().len(), 1, "unused tag is gone");
+    assert_eq!(f.library.tags(None).unwrap().len(), 1, "unused tag is gone");
 
     assert!(f.library.add_tag(&a, "  ").is_err());
     assert!(f.library.add_tag(&a, &"x".repeat(61)).is_err());
@@ -630,7 +633,7 @@ fn tags_are_shared_reused_and_cleaned_up() {
         folder_ids: vec![9999],
     };
     f.library.add_tag(&nothing, "ghost").unwrap();
-    assert_eq!(f.library.tags().unwrap().len(), 1);
+    assert_eq!(f.library.tags(None).unwrap().len(), 1);
 }
 
 #[test]
@@ -649,7 +652,7 @@ fn tags_survive_removing_and_adding_a_folder_again() {
     f.library.remove_root(root).unwrap();
     assert!(f.library.folders(&Filter::default()).unwrap().is_empty());
     assert!(f.library.photos(&Query::default()).unwrap().is_empty());
-    assert!(f.library.tags().unwrap().iter().all(|t| t.uses == 0));
+    assert!(f.library.tags(None).unwrap().iter().all(|t| t.uses == 0));
 
     // Even when only the subfolder comes back, and the rest later.
     let trip = f.library.add_root(&f.root.join("Trip")).unwrap();
@@ -702,7 +705,7 @@ fn tags_follow_renamed_photos_and_folders() {
     assert_eq!(tags_on(&f, "Kyoto 2024/Day 1"), ["tokyo"]);
     assert!(tags_on(&f, "Kyoto 2024/Day 2").is_empty());
     assert_eq!(tags_on(&f, "Stay"), ["home"], "it still exists");
-    assert!(f.library.tags().unwrap().iter().all(|t| t.uses == 1));
+    assert!(f.library.tags(None).unwrap().iter().all(|t| t.uses == 1));
 }
 
 #[test]
@@ -773,7 +776,7 @@ fn filters_by_any_or_all_tags_through_subfolders() {
         .unwrap();
     let tag = |name: &str| {
         f.library
-            .tags()
+            .tags(None)
             .unwrap()
             .iter()
             .find(|t| t.name == name)
@@ -866,7 +869,7 @@ fn tags_only_count_what_is_still_there() {
         .add_tag(&folder_target(&f, "Trip"), "japan")
         .unwrap();
     let uses = || -> Vec<_> {
-        let tags = f.library.tags().unwrap();
+        let tags = f.library.tags(None).unwrap();
         tags.into_iter().map(|t| (t.name, t.uses)).collect()
     };
     let counts = |n| [("beach".to_string(), n), ("japan".to_string(), n)];
@@ -918,7 +921,7 @@ fn videos_join_the_library_and_can_be_listed_alone() {
     f.library
         .add_tag(&photo_target(&f, &["a.jpg", "b.MP4"]), "beach")
         .unwrap();
-    let beach = f.library.tags().unwrap()[0].id;
+    let beach = f.library.tags(None).unwrap()[0].id;
     assert_eq!(list(Kind::Videos, &[beach]), ["b.MP4"]);
     let filter = Filter {
         kind: Kind::Videos,
@@ -1065,4 +1068,139 @@ fn videos_remember_where_they_were_left() {
     assert_eq!((left(a), left(photo)), (Some(61_500), None));
     f.library.set_resume(a, None).unwrap();
     assert_eq!(left(a), None);
+}
+
+fn missing(f: &Fixture) -> Vec<String> {
+    let files = f.library.missing_files().unwrap();
+    assert_eq!(files.len() as i64, f.library.count_missing().unwrap());
+    files.into_iter().map(|file| file.photo.name).collect()
+}
+
+fn missing_ids(f: &Fixture) -> Vec<i64> {
+    let files = f.library.missing_files().unwrap();
+    files.into_iter().map(|file| file.photo.id).collect()
+}
+
+#[test]
+fn only_files_gone_from_library_folders_count_as_missing() {
+    let f = Fixture::new();
+    let gone = f.photo("sub/gone.png", 10);
+    f.photo("sub/here.png", 20);
+    let (root, _) = f.start();
+    assert!(missing(&f).is_empty());
+    fs::remove_file(&gone).unwrap();
+    f.scan(root);
+    assert_eq!(missing(&f), ["gone.png"]);
+
+    // A removed folder keeps its photos for later, so they must be safe here.
+    let ids = missing_ids(&f);
+    f.library.remove_root(root).unwrap();
+    assert!(missing(&f).is_empty());
+    assert_eq!(f.library.forget_missing(&ids).unwrap().forgotten, 0);
+    let root = f.library.add_root(&f.root).unwrap();
+    f.scan(root);
+    assert_eq!(missing(&f), ["gone.png"]);
+}
+
+#[test]
+fn forgetting_missing_files_drops_their_tags_and_places_in_playlists() {
+    let (f, root, [a, b, c]) = with_videos();
+    let list = f.library.create_playlist("Trip").unwrap();
+    f.library.add_to_playlist(list, &[a, b, a, c]).unwrap();
+    f.library
+        .add_tag(&photo_target(&f, &["a.png"]), "only here")
+        .unwrap();
+    f.library
+        .add_tag(&photo_target(&f, &["a.png", "c.png"]), "shared")
+        .unwrap();
+    fs::remove_file(f.root.join("a.png")).unwrap();
+    fs::remove_file(f.root.join("b.png")).unwrap();
+    f.scan(root);
+    let files = f.library.missing_files().unwrap();
+    assert!(files.iter().all(|file| file.in_playlist));
+    let thumb = files[0].photo.thumb.clone().unwrap();
+    assert!(thumb.exists());
+
+    // Back since the scan, so it is not given up.
+    f.photo("b.png", 20);
+    let result = f.library.forget_missing(&[a, b, c]).unwrap();
+    assert_eq!((result.forgotten, result.kept), (1, 1));
+    assert!(!thumb.exists());
+    let tags = f.library.tags(None).unwrap();
+    assert_eq!(
+        tags.iter().map(|t| &t.name[..]).collect::<Vec<_>>(),
+        ["shared"]
+    );
+    f.scan(root);
+    assert_eq!(playing(&f, list), "bc");
+    assert!(missing(&f).is_empty());
+}
+
+#[test]
+fn a_replaced_photo_can_be_forgotten_without_harming_its_successor() {
+    let f = Fixture::new();
+    f.photo("a.png", 10);
+    let kept = f.photo("b.png", 20);
+    let (root, _) = f.start();
+    // b moves over a, so the old a is gone while its path is in use.
+    fs::rename(&kept, f.root.join("a.png")).unwrap();
+    f.scan(root);
+    assert_eq!(missing(&f), ["a.png"]);
+    let result = f.library.forget_missing(&missing_ids(&f)).unwrap();
+    assert_eq!((result.forgotten, result.kept), (1, 0));
+    assert_eq!(f.names(), ["a.png"]);
+    assert_eq!(f.scan(root), Summary::default());
+}
+
+#[test]
+fn only_a_full_scan_tries_failed_thumbnails_again() {
+    let f = Fixture::new();
+    fs::write(f.root.join("bad.jpg"), "not a photo").unwrap();
+    let (root, first) = f.start();
+    assert_eq!((first.added, first.failed), (1, 1));
+    let quick = scan(&f.library, root, false, &|_| {}).unwrap();
+    assert_eq!(quick, Summary::default());
+    assert_eq!(f.scan(root).failed, 1);
+}
+
+#[test]
+fn thumbnails_of_a_library_that_moved_away_are_not_photos() {
+    let f = Fixture::new();
+    f.photo("a.png", 10);
+    f.photo("thumbs/b.png", 20);
+    let old = Library::open(&f.root.join("old")).unwrap();
+    fs::copy(f.root.join("a.png"), old.thumbs_dir.join("t.png")).unwrap();
+    f.start();
+    assert_eq!(f.names(), ["a.png", "b.png"]);
+}
+
+#[test]
+fn tags_are_counted_in_the_open_folder() {
+    let f = Fixture::new();
+    f.photo("top.png", 10);
+    f.photo("trip/a.png", 20);
+    f.photo("trip/day/b.png", 30);
+    f.photo("home/c.png", 40);
+    let (root, _) = f.start();
+    let tag = |target: Targets, name: &str| f.library.add_tag(&target, name).unwrap();
+    tag(photo_target(&f, &["a.png", "b.png", "c.png"]), "sun");
+    tag(photo_target(&f, &["c.png"]), "cat");
+    tag(folder_target(&f, "trip"), "2024");
+    tag(folder_target(&f, "trip/day"), "best");
+    let here = |folder: Option<i64>| {
+        let tags = f.library.tags(folder).unwrap();
+        let used = tags.into_iter().filter(|tag| tag.uses_here > 0);
+        used.map(|tag| format!("{} {}", tag.name, tag.uses_here))
+            .collect::<Vec<_>>()
+    };
+    let id = |name: &str| Some(folder_target(&f, name).folder_ids[0]);
+    let all = ["2024 1", "best 1", "cat 1", "sun 3"];
+    assert_eq!(here(None), all);
+    assert_eq!(here(Some(root)), all);
+    // Its own tag is not on anything inside.
+    assert_eq!(here(id("trip")), ["best 1", "sun 2"]);
+    assert_eq!(here(id("home")), ["cat 1", "sun 1"]);
+    fs::remove_file(f.root.join("home/c.png")).unwrap();
+    f.scan(root);
+    assert_eq!(here(Some(root)), ["2024 1", "best 1", "sun 2"]);
 }
