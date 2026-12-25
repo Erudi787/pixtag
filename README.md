@@ -12,7 +12,7 @@ A desktop photo and video viewer for tagging, filtering and batch-renaming local
 - [x] **4. Tags:** tag photos and folders, with autocomplete and bulk tagging
 - [x] **5. Filter and sort:** combine tags with AND/OR, folder tree with match counts, sort by date or name
 - [x] **6. Batch rename:** replace, prefix, suffix or insert, with number or letter counters, live preview, conflict checks and undo
-- [x] **7. Videos:** play, seek, change speed, zoom, and list them with or without photos
+- [x] **7. Videos:** play, seek, change speed, zoom, unwrap VR videos, and list them with or without photos
 - [ ] **8. Polish:** folder watching, missing-file handling, configurable data location
 
 ## Design
@@ -73,11 +73,20 @@ And for videos:
 |---|---|
 | Space, `K` or click | Play / pause |
 | `J` / `L` | Back / forward 10 seconds |
-| `<` / `>` | Slower / faster, from 0.25× to 4× |
+| `[` / `]`, or `<` / `>` | Slower / faster, from 0.25× to 4× |
 | Up / Down | Volume |
 | `M` | Mute |
+| `V` | Unwrap as a VR video, or show it as it is |
 
 Drag a zoomed-in video to move it, as with photos. The speed stays the same for the next video, until you leave the viewer. The volume is remembered.
+
+## VR videos
+
+Press `V`, or click **VR**, to see a 180° or 360° video as a normal picture instead of a stretched or doubled one. Drag to look around, and zoom as usual. `0` or a double-click on a zoomed view looks straight ahead again. No headset is needed, and headsets are not supported.
+
+Files marked in their name, such as `trip_180_LR.mp4` or `trip_360_TB.mp4`, open that way by themselves. For others, pixtag guesses the type from the shape of the video and the picture on screen. If it looks wrong, choose another type from the list next to **VR**. pixtag remembers that until you leave the viewer. Fisheye VR videos are not supported.
+
+Videos with two pictures, one for each eye, show the left or top one. If a batch rename would remove the marks from names, pixtag says so first.
 
 ## Supported files
 

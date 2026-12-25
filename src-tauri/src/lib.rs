@@ -188,6 +188,9 @@ fn serve_file(app: &AppHandle, request: &Request<Vec<u8>>) -> anyhow::Result<Res
         .status(StatusCode::PARTIAL_CONTENT)
         .header(header::CONTENT_TYPE, video::mime_type(&path))
         .header(header::ACCEPT_RANGES, "bytes")
+        // The VR view reads the picture, which browsers only allow with this. No
+        // other site can use it, as this address only works in this window.
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
         .header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{size}"))
         .body(bytes)?)
 }

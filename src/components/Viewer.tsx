@@ -10,7 +10,9 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, type Photo } from "../api";
 import { InfoPanel } from "./InfoPanel";
+import { AHEAD, guessMode, isMarkedVr, keepInView, VR_MODES, withZoom, type Look } from "../vr";
 import { setVolume, skip, SPEEDS, toggleMute, togglePlay, VideoControls } from "./VideoControls";
+import { VrView } from "./VrView";
 
 /** Wait before loading full photos, so holding an arrow key stays fast. */
 const SETTLE_MS = 100;
@@ -60,6 +62,10 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
   /** The video being shown, once it is on the page. */
   const [video, setVideo] = useState<HTMLVideoElement | null>(null);
   const [speed, setSpeed] = useState(1);
+  /** By slide, whether to unwrap a video as VR, and how: a key of `VR_MODES`. */
+  const [vrChoices, setVrChoices] = useState<Record<string, { on: boolean; mode: string }>>({});
+  /** Where to look in a VR video. */
+  const [look, setLook] = useState<Look>(AHEAD);
   const [info, setInfo] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [idle, setIdle] = useState(false);
@@ -148,21 +154,48 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
   const zoomed = settle(view);
   const shown = zoomed ?? { scale: fit, x: 0, y: 0 };
 
+  const vrChoice =
+    vrChoices[slideKey(photo)] ??
+    (size && isMarkedVr(photo.name) ? { on: true, mode: guessMode(photo.name, size) } : null);
+  const vr = video && vrChoice?.on ? VR_MODES[vrChoice.mode] : null;
+  const aspect = stageSize.width / (stageSize.height || 1);
+
+  const resetView = () => {
+    setView(null);
+    setLook(AHEAD);
+  };
+  const chooseVr = (on: boolean, mode: string) => {
+    setVrChoices({ ...vrChoices, [slideKey(photo)]: { on, mode } });
+    resetView();
+  };
+  const toggleVr = () => {
+    if (!video?.videoWidth) return;
+    const loaded = { width: video.videoWidth, height: video.videoHeight };
+    chooseVr(!vr, vrChoice?.mode ?? guessMode(photo.name, loaded, video));
+  };
+
   /** Zooms while keeping the point `x`, `y` (from the centre of the stage) still. */
-  const zoom = (change: (scale: number) => number, x = 0, y = 0) =>
+  const zoom = (change: (scale: number) => number, x = 0, y = 0) => {
+    if (vr) {
+      setLook((from) => keepInView(withZoom(from, change(AHEAD.fov / from.fov)), vr.span, aspect));
+      return;
+    }
     setView((previous) => {
       const from = settle(previous) ?? { scale: fit, x: 0, y: 0 };
       const scale = clamp(change(from.scale), fit, closest);
       const ratio = scale / from.scale;
       return settle({ scale, x: x - (x - from.x) * ratio, y: y - (y - from.y) * ratio });
     });
+  };
 
-  const toggleZoom = (x = 0, y = 0) => (zoomed ? setView(null) : zoom(() => closeUp, x, y));
+  const isZoomed = vr ? look.fov !== AHEAD.fov : zoomed !== null;
+  const toggleZoom = (x = 0, y = 0) =>
+    isZoomed ? resetView() : zoom(() => (vr ? 2 : closeUp), x, y);
 
   const show = (target: number) => {
     const next = photos[clamp(target, 0, photos.length - 1)];
     if (next === photo) return;
-    setView(null);
+    resetView();
     onShow(next);
   };
 
@@ -191,6 +224,9 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
           m: () => !event.repeat && toggleMute(video),
           ArrowUp: () => setVolume(video, video.volume + 0.1),
           ArrowDown: () => setVolume(video, video.volume - 0.1),
+          v: () => !event.repeat && toggleVr(),
+          "[": () => changeSpeed(-1),
+          "]": () => changeSpeed(1),
           "<": () => changeSpeed(-1),
           ">": () => changeSpeed(1),
         }
@@ -204,8 +240,8 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
       "+": () => zoom((s) => s * ZOOM_STEP),
       "=": () => zoom((s) => s * ZOOM_STEP),
       "-": () => zoom((s) => s / ZOOM_STEP),
-      "0": () => setView(null),
-      "1": () => zoom(() => actual),
+      "0": resetView,
+      "1": () => (vr ? resetView() : zoom(() => actual)),
       i: () => setInfo(!info),
       t: onTag,
       f: () => !event.repeat && setFullscreen(!fullscreen),
@@ -240,18 +276,29 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
     };
   }, []);
 
-  const drag = useRef<{ x: number; y: number } | null>(null);
+  /** Where the photo would be if the pointer were at 0, 0, or where a VR drag began. */
+  const drag = useRef<{ x: number; y: number; look?: Look } | null>(null);
   /** Where the pointer was last pressed. */
   const press = useRef({ x: 0, y: 0 });
   const startDrag = (event: PointerEvent) => {
     press.current = { x: event.clientX, y: event.clientY };
-    if (event.button !== 0 || !zoomed) return;
+    if (event.button !== 0 || !(vr || zoomed)) return;
     event.currentTarget.setPointerCapture(event.pointerId);
-    drag.current = { x: event.clientX - zoomed.x, y: event.clientY - zoomed.y };
+    drag.current = vr
+      ? { ...press.current, look }
+      : { x: event.clientX - zoomed!.x, y: event.clientY - zoomed!.y };
   };
   const moveDrag = (event: PointerEvent) => {
     const start = drag.current;
-    if (!start || !zoomed) return;
+    if (start?.look && vr) {
+      // What is under the pointer moves along with it.
+      const degrees = look.fov / stageSize.height;
+      const yaw = start.look.yaw - (event.clientX - start.x) * degrees;
+      const pitch = start.look.pitch + (event.clientY - start.y) * degrees;
+      setLook(keepInView({ ...look, yaw, pitch }, vr.span, aspect));
+      return;
+    }
+    if (!start || start.look || !zoomed) return;
     setView(keepInside({ ...zoomed, x: event.clientX - start.x, y: event.clientY - start.y }));
   };
   const endDrag = () => {
@@ -291,11 +338,17 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
           </button>
           <button
             title={
-              zoomed ? "Fit to window" : closeUp === actual ? "Show at actual size" : "Zoom in"
+              isZoomed
+                ? vr
+                  ? "Reset the view"
+                  : "Fit to window"
+                : closeUp === actual && !vr
+                  ? "Show at actual size"
+                  : "Zoom in"
             }
             onClick={() => toggleZoom()}
           >
-            {Math.round((shown.scale / actual) * 100)}%
+            {Math.round((vr ? AHEAD.fov / look.fov : shown.scale / actual) * 100)}%
           </button>
           <button aria-label="Zoom in" onClick={() => zoom((s) => s * ZOOM_STEP)}>
             +
@@ -318,7 +371,8 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
       <div className="viewer-body">
         <div
           className="stage"
-          data-zoomed={zoomed ? true : undefined}
+          data-zoomed={vr || zoomed ? true : undefined}
+          data-vr={vr ? true : undefined}
           ref={stage}
           onPointerDown={startDrag}
           onPointerMove={moveDrag}
@@ -340,6 +394,15 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
               onSize={(loaded) => setSizes((s) => ({ ...s, [slideKey(photos[i])]: loaded }))}
             />
           ))}
+          {vr && (
+            <VrView
+              video={video!}
+              mode={vr}
+              look={look}
+              width={stageSize.width}
+              height={stageSize.height}
+            />
+          )}
           {index > 0 && <Step label="Previous" side="left" onClick={() => show(index - 1)} />}
           {index < photos.length - 1 && (
             <Step label="Next" side="right" onClick={() => show(index + 1)} />
@@ -352,6 +415,9 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
           video={video}
           speed={speed}
           onSpeed={setSpeed}
+          vrMode={vr ? vrChoice!.mode : null}
+          onVr={toggleVr}
+          onVrMode={(mode) => chooseVr(true, mode)}
           onDone={() => root.current?.focus()}
         />
       )}
@@ -401,6 +467,8 @@ function Slide({ photo, active, full, size, view, onSize, onVideo }: SlideProps)
           src={source}
           aria-label={photo.name}
           autoPlay
+          // Lets the VR view read the picture.
+          crossOrigin="anonymous"
           disablePictureInPicture
           // Also when coming back to a video that was loaded before.
           onLoadStart={() => setState("loading")}

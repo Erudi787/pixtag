@@ -13,6 +13,7 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { api, type Photo, type Rename, type Renamed, type RenameProblem } from "../api";
 import { countFiles, plural } from "../folders";
+import { isMarkedVr } from "../vr";
 import { DEFAULT_RULE, newNames, parseStart, type Rule } from "../rename";
 
 const ROW = 48;
@@ -94,6 +95,9 @@ export function RenameDialog({ photos, folder, skipped, onRename, onUndo, onClos
   const problems = new Map(checked?.problems.map((problem) => [problem.id, problem.message]));
   const changes = renames.filter((rename, i) => rename.name !== order[i].name).length;
   const ready = checked?.renames === renames && problems.size === 0 && !badStart && changes > 0;
+  const unmarked = order.filter(
+    (photo, i) => photo.video && isMarkedVr(photo.name) && !isMarkedVr(renames[i].name),
+  ).length;
   const beyondZ =
     (rule.counter === "lower" || rule.counter === "upper") &&
     (parseStart(rule) ?? 1) + order.length - 1 > 26;
@@ -236,6 +240,9 @@ export function RenameDialog({ photos, folder, skipped, onRename, onUndo, onClos
               </>
             ) : changes === 0 ? (
               "These files already have those names."
+            ) : unmarked > 0 ? (
+              `${plural(unmarked, "VR video")} will lose the part of the name that tells players ` +
+              "how to show it, such as 180_LR."
             ) : (
               "Drag files to change their order. File types stay the same."
             ))}

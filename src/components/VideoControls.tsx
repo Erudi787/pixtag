@@ -1,5 +1,6 @@
 import { useEffect, useReducer } from "react";
 import { formatDuration } from "../folders";
+import { VR_MODES } from "../vr";
 
 export const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 3, 4];
 
@@ -18,12 +19,17 @@ interface Props {
   video: HTMLVideoElement;
   speed: number;
   onSpeed: (speed: number) => void;
+  /** A key of `VR_MODES`, or null when the video is shown as it is. */
+  vrMode: string | null;
+  onVr: () => void;
+  onVrMode: (mode: string) => void;
   /** Called after using a control with the mouse, to give the keyboard back to the viewer. */
   onDone: () => void;
 }
 
 /** Plays, seeks, and sets the volume and speed of a video. */
-export function VideoControls({ video, speed, onSpeed, onDone }: Props) {
+export function VideoControls(props: Props) {
+  const { video, speed, onSpeed, vrMode, onVr, onVrMode, onDone } = props;
   // The video element holds the state; this only draws it again when it changes.
   const [, redraw] = useReducer((count: number) => count + 1, 0);
   useEffect(() => {
@@ -86,9 +92,34 @@ export function VideoControls({ video, speed, onSpeed, onDone }: Props) {
         onChange={(event) => setVolume(video, Number(event.target.value))}
         onPointerUp={onDone}
       />
+      <button
+        className="vr-button"
+        aria-pressed={vrMode !== null}
+        title={vrMode === null ? "Unwrap as a VR video (V)" : "Show the video as it is (V)"}
+        onClick={onVr}
+      >
+        VR
+      </button>
+      {vrMode !== null && (
+        <select
+          aria-label="VR type"
+          title="Try another type if the picture looks wrong"
+          value={vrMode}
+          onChange={(event) => {
+            onVrMode(event.target.value);
+            onDone();
+          }}
+        >
+          {Object.entries(VR_MODES).map(([key, { label }]) => (
+            <option key={key} value={key}>
+              {label}
+            </option>
+          ))}
+        </select>
+      )}
       <select
         aria-label="Speed"
-        title="Speed (< and >)"
+        title="Speed ([ and ])"
         value={speed}
         onChange={(event) => {
           onSpeed(Number(event.target.value));
