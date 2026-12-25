@@ -57,7 +57,8 @@ A rename happens completely or not at all, and never replaces another file. If p
 
 | Key | Action |
 |---|---|
-| Left / Right | Previous / next photo or video |
+| `P` / `N` | Previous / next photo or video |
+| Left / Right | On a photo: previous / next. On a video: back / forward 10 seconds |
 | Home / End | First / last photo or video |
 | Mouse wheel, `+` / `-` | Zoom |
 | Double-click | Switch between fit and actual size |
@@ -72,11 +73,15 @@ And for videos:
 | Key | Action |
 |---|---|
 | Space, `K` or click | Play / pause |
-| `J` / `L` | Back / forward 10 seconds |
+| `J` / `L` | Back / forward 30 seconds |
 | `[` / `]`, or `<` / `>` | Slower / faster, from 0.25× to 4× |
 | Up / Down | Volume |
 | `M` | Mute |
 | `V` | Unwrap as a VR video, or show it as it is |
+
+Hold the mouse over the progress bar to see a preview of that moment, and click to go there.
+
+To change how far Left and Right jump, pick from 1 to 60 seconds in the player bar. pixtag remembers it. If you hold an arrow key to pass photos, it stops at the first video. On a video that pixtag can't play, the arrow keys move on, as with photos.
 
 Drag a zoomed-in video to move it, as with photos. The speed stays the same for the next video, until you leave the viewer. The volume is remembered.
 

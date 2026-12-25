@@ -1,8 +1,12 @@
 import { useEffect, useReducer } from "react";
 import { formatDuration } from "../folders";
-import { VR_MODES } from "../vr";
+import { VR_MODES, type Look } from "../vr";
+import { SeekBar } from "./SeekBar";
 
 export const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 3, 4];
+
+/** In seconds. */
+export const SEEK_STEPS = [1, 5, 10, 15, 30, 60];
 
 const EVENTS = [
   "loadedmetadata",
@@ -19,8 +23,13 @@ interface Props {
   video: HTMLVideoElement;
   speed: number;
   onSpeed: (speed: number) => void;
+  /** How many seconds the arrow keys go back or forward. */
+  seekStep: number;
+  onSeekStep: (seconds: number) => void;
   /** A key of `VR_MODES`, or null when the video is shown as it is. */
   vrMode: string | null;
+  /** Where to look in a VR video. */
+  look: Look;
   onVr: () => void;
   onVrMode: (mode: string) => void;
   /** Called after using a control with the mouse, to give the keyboard back to the viewer. */
@@ -29,7 +38,8 @@ interface Props {
 
 /** Plays, seeks, and sets the volume and speed of a video. */
 export function VideoControls(props: Props) {
-  const { video, speed, onSpeed, vrMode, onVr, onVrMode, onDone } = props;
+  const { video, speed, onSpeed, seekStep, onSeekStep, vrMode, look, onVr, onVrMode, onDone } =
+    props;
   // The video element holds the state; this only draws it again when it changes.
   const [, redraw] = useReducer((count: number) => count + 1, 0);
   useEffect(() => {
@@ -55,20 +65,12 @@ export function VideoControls(props: Props) {
         </svg>
       </button>
       <span className="video-time">{position}</span>
-      <input
-        className="seek"
-        type="range"
-        min={0}
-        max={duration || 1}
-        step="any"
-        value={video.currentTime}
-        aria-label="Position"
-        aria-valuetext={position}
-        title="Back or forward 10 seconds: J and L"
-        onChange={(event) => {
-          video.currentTime = Number(event.target.value);
-        }}
-        onPointerUp={onDone}
+      <SeekBar
+        key={video.src}
+        video={video}
+        vr={vrMode === null ? null : VR_MODES[vrMode]}
+        look={look}
+        onDone={onDone}
       />
       <button
         aria-label={silent ? "Unmute" : "Mute"}
@@ -102,6 +104,7 @@ export function VideoControls(props: Props) {
       </button>
       {vrMode !== null && (
         <select
+          className="vr-type"
           aria-label="VR type"
           title="Try another type if the picture looks wrong"
           value={vrMode}
@@ -117,6 +120,21 @@ export function VideoControls(props: Props) {
           ))}
         </select>
       )}
+      <select
+        aria-label="Seconds to jump"
+        title="How far the Left and Right keys jump. J and L jump 30 seconds."
+        value={seekStep}
+        onChange={(event) => {
+          onSeekStep(Number(event.target.value));
+          onDone();
+        }}
+      >
+        {SEEK_STEPS.map((value) => (
+          <option key={value} value={value}>
+            ±{value} s
+          </option>
+        ))}
+      </select>
       <select
         aria-label="Speed"
         title="Speed ([ and ])"

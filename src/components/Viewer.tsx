@@ -11,14 +11,24 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, type Photo } from "../api";
 import { InfoPanel } from "./InfoPanel";
 import { AHEAD, guessMode, isMarkedVr, keepInView, VR_MODES, withZoom, type Look } from "../vr";
-import { setVolume, skip, SPEEDS, toggleMute, togglePlay, VideoControls } from "./VideoControls";
+import {
+  SEEK_STEPS,
+  setVolume,
+  skip,
+  SPEEDS,
+  toggleMute,
+  togglePlay,
+  VideoControls,
+} from "./VideoControls";
 import { VrView } from "./VrView";
 
 /** Wait before loading full photos, so holding an arrow key stays fast. */
 const SETTLE_MS = 100;
 const HIDE_CONTROLS_MS = 2500;
 const ZOOM_STEP = 1.25;
-const SKIP_SECONDS = 10;
+/** How far J and L go, whatever is chosen for the arrow keys. */
+const LONG_SEEK = 30;
+const SEEK_KEY = "seekSeconds";
 const VOLUME_KEY = "volume";
 /** Moving the pointer less than this is a click, not a drag. */
 const CLICK_PIXELS = 4;
@@ -62,6 +72,8 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
   /** The video being shown, once it is on the page. */
   const [video, setVideo] = useState<HTMLVideoElement | null>(null);
   const [speed, setSpeed] = useState(1);
+  /** How many seconds the arrow keys go back or forward. */
+  const [seekStep, setSeekStep] = useState(savedSeekStep);
   /** By slide, whether to unwrap a video as VR, and how: a key of `VR_MODES`. */
   const [vrChoices, setVrChoices] = useState<Record<string, { on: boolean; mode: string }>>({});
   /** Where to look in a VR video. */
@@ -100,7 +112,11 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
     const wake = () => {
       setIdle(false);
       clearTimeout(timer);
-      timer = setTimeout(() => setIdle(true), HIDE_CONTROLS_MS);
+      timer = setTimeout(() => {
+        // A pointer resting on the controls is about to use them.
+        const using = root.current?.querySelector(":is(.viewer-bar, .video-controls):hover");
+        setIdle(!using);
+      }, HIDE_CONTROLS_MS);
     };
     wake();
     window.addEventListener("pointermove", wake);
@@ -207,7 +223,10 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
     ] as const;
   };
 
+  /** The slide on which the key that is down now was pressed. */
+  const pressedOn = useRef<string | null>(null);
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
+    if (!event.repeat) pressedOn.current = slideKey(photo);
     if (paused || event.ctrlKey || event.metaKey || event.altKey) return;
     const target = event.target as Element;
     // What was reached with Tab keeps the keys that it uses itself.
@@ -215,12 +234,20 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
     if (target.matches("button:focus-visible") && event.key === " ") return;
     const changeSpeed = (step: number) =>
       setSpeed(SPEEDS[clamp(SPEEDS.indexOf(speed) + step, 0, SPEEDS.length - 1)]);
+    /** Left and Right seek in videos, and step through photos. */
+    const arrow = (direction: 1 | -1) => {
+      // There is nothing to seek in a video that cannot play.
+      const failed = photo.video && !video && index === center;
+      if (!photo.video || failed) return show(index + direction);
+      // Holding the key to pass photos stops at a video, rather than winding it.
+      if (video && pressedOn.current === slideKey(photo)) skip(video, direction * seekStep);
+    };
     const videoActions: Record<string, () => void> = video
       ? {
           " ": () => !event.repeat && togglePlay(video),
           k: () => !event.repeat && togglePlay(video),
-          j: () => skip(video, -SKIP_SECONDS),
-          l: () => skip(video, SKIP_SECONDS),
+          j: () => skip(video, -LONG_SEEK),
+          l: () => skip(video, LONG_SEEK),
           m: () => !event.repeat && toggleMute(video),
           ArrowUp: () => setVolume(video, video.volume + 0.1),
           ArrowDown: () => setVolume(video, video.volume - 0.1),
@@ -233,8 +260,10 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
       : {};
     const actions: Record<string, () => void> = {
       ...videoActions,
-      ArrowLeft: () => show(index - 1),
-      ArrowRight: () => show(index + 1),
+      ArrowLeft: () => arrow(-1),
+      ArrowRight: () => arrow(1),
+      p: () => show(index - 1),
+      n: () => show(index + 1),
       Home: () => show(0),
       End: () => show(photos.length - 1),
       "+": () => zoom((s) => s * ZOOM_STEP),
@@ -403,9 +432,9 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
               height={stageSize.height}
             />
           )}
-          {index > 0 && <Step label="Previous" side="left" onClick={() => show(index - 1)} />}
+          {index > 0 && <Step label="Previous (P)" side="left" onClick={() => show(index - 1)} />}
           {index < photos.length - 1 && (
-            <Step label="Next" side="right" onClick={() => show(index + 1)} />
+            <Step label="Next (N)" side="right" onClick={() => show(index + 1)} />
           )}
         </div>
         {info && <InfoPanel photo={photo} size={size} tags={tags} />}
@@ -415,7 +444,13 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
           video={video}
           speed={speed}
           onSpeed={setSpeed}
+          seekStep={seekStep}
+          onSeekStep={(seconds) => {
+            setSeekStep(seconds);
+            localStorage.setItem(SEEK_KEY, String(seconds));
+          }}
           vrMode={vr ? vrChoice!.mode : null}
+          look={look}
           onVr={toggleVr}
           onVrMode={(mode) => chooseVr(true, mode)}
           onDone={() => root.current?.focus()}
@@ -521,6 +556,7 @@ function Step(props: { label: string; side: "left" | "right"; onClick: () => voi
       className="step"
       data-side={props.side}
       aria-label={props.label}
+      title={props.label}
       onClick={props.onClick}
       // Quick clicks step twice; they are not a double click on the photo.
       onDoubleClick={(event) => event.stopPropagation()}
@@ -531,6 +567,11 @@ function Step(props: { label: string; side: "left" | "right"; onClick: () => voi
       </svg>
     </button>
   );
+}
+
+function savedSeekStep(): number {
+  const saved = Number(localStorage.getItem(SEEK_KEY));
+  return SEEK_STEPS.includes(saved) ? saved : 10;
 }
 
 /** Includes the hash, so a photo edited since is loaded again. */

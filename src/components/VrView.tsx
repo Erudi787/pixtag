@@ -117,7 +117,13 @@ export function VrView({ video, mode, look, width, height }: Props) {
       request = video.requestVideoFrameCallback(next);
     };
     next();
+    // The callback for a frame can come before a seek ends, when it cannot be read yet.
+    const redraw = () => draw(true);
+    video.addEventListener("loadeddata", redraw);
+    video.addEventListener("seeked", redraw);
     return () => {
+      video.removeEventListener("loadeddata", redraw);
+      video.removeEventListener("seeked", redraw);
       video.cancelVideoFrameCallback(request);
       renderer.current = null;
       gl.deleteProgram(program);

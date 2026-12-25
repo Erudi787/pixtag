@@ -502,6 +502,18 @@ progress {
   border-radius: 6px;
 }
 
+@media (width < 900px) {
+  header,
+  .header-actions {
+    flex-wrap: wrap;
+  }
+
+  .header-actions {
+    flex: initial;
+    row-gap: 12px;
+  }
+}
+
 .header-actions button:hover {
   background: var(--hover);
 }
@@ -977,6 +989,17 @@ progress {
   height: 100%;
 }
 
+/*
+ * Windows can show a video directly, without drawing it into the window. It then
+ * may paint black over the controls around it, which no page screenshot shows. A
+ * filter prevents that, even one that changes nothing. The hidden video behind a VR
+ * view needs none, and plays smoother without.
+ */
+.stage:not([data-vr]) video,
+.seek-preview video:not([data-covered]) {
+  filter: brightness(1);
+}
+
 /* Drawing the video itself too would halve the frame rate of large ones. */
 .stage[data-vr] .slide {
   visibility: hidden;
@@ -1057,7 +1080,57 @@ progress {
   accent-color: var(--text);
 }
 
+.seek input {
+  display: block;
+  width: 100%;
+}
+
+.seek-preview {
+  position: absolute;
+  bottom: 30px;
+  z-index: 2;
+  overflow: hidden;
+  color: #fff;
+  background: #000;
+  border-radius: 6px;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 25%);
+  pointer-events: none;
+}
+
+.seek-preview > div {
+  position: relative;
+}
+
+/* Only once it takes long enough to notice. */
+.seek-preview > div[data-late] {
+  opacity: 0.3;
+  transition: opacity 0s 0.2s;
+}
+
+.seek-preview video {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.seek-preview video[data-covered] {
+  visibility: hidden;
+}
+
+.seek-preview span {
+  position: absolute;
+  bottom: 5px;
+  left: 50%;
+  padding: 1px 6px;
+  background: rgb(0 0 0 / 70%);
+  border-radius: 4px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  transform: translateX(-50%);
+}
+
 .seek {
+  position: relative;
   flex: 1;
   min-width: 60px;
 }
@@ -1073,6 +1146,17 @@ progress {
   background: var(--bg);
   border: 1px solid var(--line);
   border-radius: 6px;
+}
+
+.video-controls .vr-type {
+  min-width: 60px;
+}
+
+/* The keyboard and the mute button still set the volume. */
+@media (width < 760px) {
+  .volume {
+    display: none;
+  }
 }
 
 .video-time {
