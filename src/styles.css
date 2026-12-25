@@ -188,6 +188,7 @@ button:disabled {
   font-size: 12px;
 }
 
+.tag-filter-head button:hover,
 .tag-filter-head button[aria-pressed="true"] {
   color: var(--text);
   background: var(--selected);
@@ -1001,6 +1002,47 @@ progress {
   background: var(--hover);
 }
 
+.tag-list {
+  flex: 1;
+  min-height: 0;
+  padding: 8px;
+  overflow-y: auto;
+}
+
+.tag-list li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 38px;
+  padding: 0 4px 0 10px;
+  border-radius: 6px;
+}
+
+.tag-list li:hover {
+  background: var(--hover);
+}
+
+.tag-list-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tag-list .uses {
+  margin-right: 8px;
+}
+
+.tag-list button {
+  flex: none;
+  padding: 4px 10px;
+}
+
+.tag-list button:hover {
+  background: var(--selected);
+}
+
 .uses {
   flex: 0 1 auto;
   max-width: 35%;
@@ -1384,6 +1426,11 @@ progress {
 
 .volume {
   width: 80px;
+}
+
+/* What concerns the whole playlist goes to the right. */
+.photo-controls select {
+  margin-right: auto;
 }
 
 .video-controls select {

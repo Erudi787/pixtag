@@ -637,6 +637,115 @@ fn tags_are_shared_reused_and_cleaned_up() {
 }
 
 #[test]
+fn renaming_a_tag_keeps_what_has_it() {
+    let f = Fixture::new();
+    f.photo("a.jpg", 1);
+    f.start();
+    let a = photo_target(&f, &["a.jpg"]);
+    f.library.add_tag(&a, "beech").unwrap();
+    f.library.add_tag(&a, "Été").unwrap();
+    let id = |name: &str| {
+        let tags = f.library.tags(None).unwrap();
+        tags.iter().find(|tag| tag.name == name).unwrap().id
+    };
+    f.library.rename_tag(id("beech"), "  beach  day ").unwrap();
+    f.library.rename_tag(id("beach day"), "Beach day").unwrap();
+    assert_eq!(tags_on(&f, "a.jpg"), ["Beach day", "Été"]);
+    for bad in ["été", "", &"x".repeat(61)] {
+        assert!(f.library.rename_tag(id("Beach day"), bad).is_err());
+    }
+    assert!(f.library.rename_tag(9999, "new").is_err());
+    assert_eq!(tags_on(&f, "a.jpg"), ["Beach day", "Été"]);
+}
+
+#[test]
+fn merging_and_deleting_tags_reaches_everything_that_has_them() {
+    let f = Fixture::new();
+    f.photo("a.jpg", 1);
+    f.photo("b.jpg", 2);
+    f.photo("Trip/c.jpg", 3);
+    f.start();
+    let one = |name| photo_target(&f, &[name]);
+    f.library.add_tag(&one("a.jpg"), "sea").unwrap();
+    f.library.add_tag(&one("b.jpg"), "sea").unwrap();
+    f.library.add_tag(&one("b.jpg"), "ocean").unwrap();
+    f.library
+        .add_tag(&folder_target(&f, "Trip"), "sea")
+        .unwrap();
+    let id = |name: &str| {
+        let tags = f.library.tags(None).unwrap();
+        tags.iter().find(|tag| tag.name == name).unwrap().id
+    };
+    let (sea, ocean) = (id("sea"), id("ocean"));
+    // Neither of these may lose the tag.
+    assert!(f.library.merge_tags(sea, sea).is_err());
+    assert!(f.library.merge_tags(sea, 9999).is_err());
+    assert_eq!(f.library.tags(None).unwrap().len(), 2);
+
+    f.library.merge_tags(sea, ocean).unwrap();
+    let tags = f.library.tags(None).unwrap();
+    assert_eq!((tags.len(), tags[0].id, tags[0].uses), (1, ocean, 3));
+    assert_eq!(tags_on(&f, "Trip"), ["ocean"]);
+    assert_eq!(tags_on(&f, "b.jpg"), ["ocean"]);
+
+    f.library.delete_tag(ocean).unwrap();
+    assert!(f.library.tags(None).unwrap().is_empty());
+    assert!(tags_on(&f, "a.jpg").is_empty() && tags_on(&f, "Trip").is_empty());
+    assert_eq!(f.names().len(), 3);
+}
+
+/// Red on top and blue below once turned, though stored on its side.
+const HEIC: &[u8] = include_bytes!("test_files/phone.heic");
+
+#[test]
+fn reads_heic_photos() {
+    let f = Fixture::new();
+    fs::write(f.root.join("phone.HEIC"), HEIC).unwrap();
+    fs::write(f.root.join("renamed.jpg"), HEIC).unwrap();
+    fs::write(f.root.join("cut.heic"), &HEIC[..HEIC.len() / 2]).unwrap();
+    let (root, summary) = f.start();
+    assert_eq!((summary.added, summary.failed), (3, 1));
+
+    let check = || {
+        let photos = f.library.photos(&Query::default()).unwrap();
+        assert!(photos[0].thumb.is_none() && photos[0].thumb_error.is_some());
+        for photo in &photos[1..] {
+            assert_eq!((photo.width, photo.height), (Some(64), Some(96)));
+            assert_eq!(photo.date, "2024-05-06T07:08:09");
+            let thumb = image::open(photo.thumb.as_ref().unwrap()).unwrap();
+            assert_turned(&thumb.to_rgb8());
+        }
+    };
+    check();
+    let id = f.id_of("phone.HEIC");
+    let details = f.library.photo_details(id).unwrap();
+    assert_eq!(details.camera.camera.as_deref(), Some("Apple iPhone 15"));
+
+    // Again with the thumbnails that are there already, which only reads the size.
+    f.library
+        .conn()
+        .execute("UPDATE photos SET width = NULL, thumb = NULL", [])
+        .unwrap();
+    f.scan(root);
+    check();
+
+    let (mime, bytes) = crate::heic::for_window(HEIC).unwrap();
+    assert_eq!(mime, "image/jpeg");
+    let shown = image::load_from_memory(&bytes).unwrap().to_rgb8();
+    assert_eq!(shown.dimensions(), (64, 96));
+    assert_turned(&shown);
+    for length in 0..HEIC.len().min(400) {
+        assert!(crate::heic::for_window(&HEIC[..length]).is_err());
+    }
+}
+
+fn assert_turned(image: &RgbImage) {
+    let (top, bottom) = (image.get_pixel(32, 10), image.get_pixel(32, 86));
+    assert!(top[0] > 150 && top[2] < 90, "red on top, not {top:?}");
+    assert!(bottom[2] > 150 && bottom[0] < 90, "blue below: {bottom:?}");
+}
+
+#[test]
 fn tags_survive_removing_and_adding_a_folder_again() {
     let f = Fixture::new();
     f.photo("Trip/a.jpg", 1);
@@ -967,15 +1076,14 @@ fn with_videos() -> (Fixture, i64, [i64; 3]) {
 
 fn playing(f: &Fixture, playlist: i64) -> String {
     let items = f.library.playlist_items(playlist).unwrap();
-    items.iter().map(|item| &item.video.name[..1]).collect()
+    items.iter().map(|item| &item.photo.name[..1]).collect()
 }
 
 #[test]
 fn playlists_keep_an_order_and_allow_repeats() {
     let (f, _, [a, b, c]) = with_videos();
     let list = f.library.create_playlist("  Road   trip ").unwrap();
-    let photo = f.id_of("photo.png");
-    assert_eq!(f.library.add_to_playlist(list, &[c, a, photo]).unwrap(), 2);
+    assert_eq!(f.library.add_to_playlist(list, &[c, a, 9999]).unwrap(), 2);
     assert_eq!(f.library.add_to_playlist(list, &[a, b, a]).unwrap(), 3);
     assert_eq!(playing(&f, list), "caaba");
     assert_eq!(
@@ -1010,6 +1118,18 @@ fn playlists_keep_an_order_and_allow_repeats() {
     assert!(f.library.playlist_items(list).unwrap().is_empty());
     assert!(f.library.add_to_playlist(list, &[a]).is_err());
     assert_eq!(f.names().len(), 4);
+}
+
+#[test]
+fn playlists_can_mix_photos_and_videos() {
+    let (f, _, [a, b, _]) = with_videos();
+    let list = f.library.create_playlist("Trip").unwrap();
+    let photo = f.id_of("photo.png");
+    let added = f.library.add_to_playlist(list, &[a, photo, b, photo]);
+    assert_eq!(added.unwrap(), 4);
+    assert_eq!(playing(&f, list), "apbp");
+    let items = f.library.playlist_items(list).unwrap();
+    assert!(items[0].photo.video && !items[1].photo.video);
 }
 
 #[test]

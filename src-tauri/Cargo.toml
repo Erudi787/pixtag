@@ -1,7 +1,7 @@
 [package]
 name = "pixtag"
 version = "0.10.0"
-description = "Desktop photo viewer with tagging, filtering and batch rename"
+description = "pixtag"
 authors = ["Erudi787"]
 edition = "2024"
 
@@ -30,6 +30,7 @@ tauri-plugin-dialog = "2"
 rusqlite = { version = "0.44.0", features = ["bundled", "collation"] }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
 webp = { version = "0.3.1", default-features = false }
+zune-heic = "0.5.3"
 renamore = "0.3.2"
 notify = "8"
 open = { version = "5", features = ["shellexecute-on-windows"] }
@@ -64,6 +65,8 @@ opt-level = 3
 [profile.dev.package.zune-jpeg]
 opt-level = 3
 [profile.dev.package.zune-core]
+opt-level = 3
+[profile.dev.package.zune-heic]
 opt-level = 3
 [profile.dev.package.png]
 opt-level = 3

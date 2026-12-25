@@ -1,18 +1,18 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { api, type Playlist } from "../api";
-import { plural } from "../folders";
+import { api, type Photo, type Playlist } from "../api";
+import { countFiles } from "../folders";
 
 interface Props {
-  /** The videos to add, in order. */
-  videoIds: number[];
+  /** What to add, in order. */
+  files: Photo[];
   playlists: Playlist[];
   dark: boolean;
-  onAdded: (playlist: string, count: number) => void;
+  onAdded: (playlist: string) => void;
   onClose: () => void;
 }
 
-/** Adds videos to a playlist, which can be a new one. */
-export function PlaylistPicker({ videoIds, playlists, dark, onAdded, onClose }: Props) {
+/** Adds photos and videos to a playlist, which can be a new one. */
+export function PlaylistPicker({ files, playlists, dark, onAdded, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const id = useId();
@@ -44,7 +44,11 @@ export function PlaylistPicker({ videoIds, playlists, dark, onAdded, onClose }: 
     setError(null);
     try {
       const playlist = choice.id ?? (await api.createPlaylist(choice.name));
-      onAdded(choice.name, await api.addToPlaylist(playlist, videoIds));
+      await api.addToPlaylist(
+        playlist,
+        files.map((file) => file.id),
+      );
+      onAdded(choice.name);
     } catch (e) {
       setError(String(e));
       setWorking(false);
@@ -76,7 +80,7 @@ export function PlaylistPicker({ videoIds, playlists, dark, onAdded, onClose }: 
       onClick={(event) => event.target === dialog.current && onClose()}
     >
       <div className="tag-editor-body">
-        <h2 id={`${id}-title`}>Add {plural(videoIds.length, "video")} to a playlist</h2>
+        <h2 id={`${id}-title`}>Add {countFiles(files)} to a playlist</h2>
         <input
           ref={input}
           value={text}

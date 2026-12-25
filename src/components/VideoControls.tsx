@@ -2,6 +2,7 @@ import { useEffect, useReducer, type MouseEvent } from "react";
 import { formatDuration } from "../folders";
 import type { Loop } from "../queue";
 import { VR_MODES, type Look } from "../vr";
+import { LoopButton, PlayButton, ShuffleButton } from "./PlayButtons";
 import { SeekBar } from "./SeekBar";
 
 export const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 3, 4];
@@ -19,12 +20,6 @@ const EVENTS = [
   "ended",
   "volumechange",
 ];
-
-const LOOPS: Record<Loop, string> = {
-  off: "Loop is off",
-  all: "Looping the playlist",
-  one: "Looping this video",
-};
 
 interface Props {
   onClick: (event: MouseEvent) => void;
@@ -72,15 +67,7 @@ export function VideoControls(props: Props) {
 
   return (
     <div className="video-controls" onClick={props.onClick}>
-      <button
-        aria-label={video.paused ? "Play" : "Pause"}
-        title={video.paused ? "Play (Space)" : "Pause (Space)"}
-        onClick={() => togglePlay(video)}
-      >
-        <svg viewBox="0 0 16 16" aria-hidden="true">
-          <path d={video.paused ? "M4 2v12l10-6z" : "M4 2h3v12H4zM9 2h3v12H9z"} />
-        </svg>
-      </button>
+      <PlayButton paused={video.paused} onClick={() => togglePlay(video)} />
       <span className="video-time">{position}</span>
       <SeekBar
         key={video.src}
@@ -121,32 +108,8 @@ export function VideoControls(props: Props) {
           Autoplay
         </button>
       )}
-      {shuffled !== null && (
-        <button
-          aria-pressed={shuffled}
-          aria-label="Shuffle"
-          title="Shuffle (S)"
-          onClick={onShuffle}
-        >
-          <svg viewBox="0 0 16 16" aria-hidden="true">
-            <path className="line" d="M1 4.5h2.5l6 7H14M1 11.5h2.5l1.8-2M7.8 6.5l1.7-2H14" />
-            <path className="line" d="m12 2.5 2 2-2 2M12 9.5l2 2-2 2" />
-          </svg>
-        </button>
-      )}
-      <button
-        className="loop"
-        aria-pressed={loop !== "off"}
-        aria-label={LOOPS[loop]}
-        title={`${LOOPS[loop]} (R)`}
-        onClick={onLoop}
-      >
-        <svg viewBox="0 0 16 16" aria-hidden="true">
-          <path className="line" d="M2 7.5V6.5a2 2 0 0 1 2-2h9M14 8.5v1a2 2 0 0 1-2 2H3" />
-          <path className="line" d="m11.5 2.5 2 2-2 2M4.5 9.5l-2 2 2 2" />
-        </svg>
-        {loop === "one" && <span aria-hidden="true">1</span>}
-      </button>
+      {shuffled !== null && <ShuffleButton shuffled={shuffled} onClick={onShuffle} />}
+      <LoopButton loop={loop} one="video" onClick={onLoop} />
       <button
         className="text-button vr-button"
         aria-pressed={vrMode !== null}

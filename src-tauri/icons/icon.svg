@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- A photo cut like a luggage tag, with the sun for its hole. -->
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5b3a94" />
+      <stop offset="0.38" stop-color="#d9577a" />
+      <stop offset="0.68" stop-color="#ffb066" />
+    </linearGradient>
+    <clipPath id="tag">
+      <path d="M200 64H600a120 120 0 0 1 85 35L925 339a120 120 0 0 1 35 85V824a136 136 0 0 1-136 136H200A136 136 0 0 1 64 824V200A136 136 0 0 1 200 64Z" />
+    </clipPath>
+  </defs>
+  <g clip-path="url(#tag)">
+    <rect width="1024" height="1024" fill="url(#sky)" />
+    <circle cx="650" cy="374" r="104" fill="#fff1c9" />
+    <path d="M0 720 330 400 560 640 700 520 1024 800V1024H0Z" fill="#93437a" />
+    <path d="M0 900 250 690 430 830 690 620 1024 880V1024H0Z" fill="#4b2c74" />
+  </g>
+</svg>

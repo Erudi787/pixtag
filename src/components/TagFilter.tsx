@@ -4,10 +4,15 @@ interface Props {
   tags: Tag[];
   filter: Filter;
   onChange: (filter: Filter) => void;
+  /** Opens what a right-click offers for a tag. */
+  onMenu: (tag: Tag, x: number, y: number) => void;
+  /** Whether the page with all tags is open. */
+  managing: boolean;
+  onManage: () => void;
 }
 
 /** Lists the tags in the open folder, to show only what has the chosen ones. */
-export function TagFilter({ tags, filter, onChange }: Props) {
+export function TagFilter({ tags, filter, onChange, onMenu, managing, onManage }: Props) {
   const active = new Set(filter.tagIds);
   const listed = tags.filter((tag) => tag.usesHere > 0 || active.has(tag.id));
   if (listed.length === 0) return null;
@@ -21,7 +26,7 @@ export function TagFilter({ tags, filter, onChange }: Props) {
   return (
     <section className="tag-filter" aria-label="Filter by tag">
       <div className="tag-filter-head">
-        <h2>Filter by tag</h2>
+        <h2>Tags</h2>
         {active.size > 1 && (
           <span role="group" aria-label="Which tags to match">
             {[true, false].map((matchAll) => (
@@ -36,11 +41,21 @@ export function TagFilter({ tags, filter, onChange }: Props) {
             ))}
           </span>
         )}
+        <button aria-pressed={managing} title="Rename, merge and delete tags" onClick={onManage}>
+          Manage
+        </button>
       </div>
       <ul>
         {listed.map((tag) => (
           <li key={tag.id}>
-            <label className="tag-row" title={tag.name}>
+            <label
+              className="tag-row"
+              title={tag.name}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                onMenu(tag, event.clientX, event.clientY);
+              }}
+            >
               <input type="checkbox" checked={active.has(tag.id)} onChange={() => toggle(tag.id)} />
               <span>{tag.name}</span>
               <span className="count">{tag.usesHere.toLocaleString()}</span>

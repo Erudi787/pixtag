@@ -67,13 +67,7 @@ impl Library {
     /// Adds a tag to every target, creating it if needed. A name that differs
     /// from an existing tag only by case means that tag.
     pub fn add_tag(&self, targets: &Targets, name: &str) -> Result<()> {
-        let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
-        if name.is_empty() {
-            bail!("Type a name for the tag");
-        }
-        if name.chars().count() > MAX_LENGTH {
-            bail!("Tag names can have up to {MAX_LENGTH} characters");
-        }
+        let name = usable_name(name)?;
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         let tag_id = match find_tag(&tx, &name)? {
@@ -118,6 +112,65 @@ impl Library {
         tx.commit()?;
         Ok(())
     }
+
+    /// Refuses a name that another tag has. Those can be merged instead.
+    pub fn rename_tag(&self, id: i64, name: &str) -> Result<()> {
+        let name = usable_name(name)?;
+        let conn = self.conn();
+        if find_tag(&conn, &name)?.is_some_and(|other| other != id) {
+            bail!("You already have a tag called {name}");
+        }
+        if conn.execute("UPDATE tags SET name = ?2 WHERE id = ?1", params![id, name])? == 0 {
+            bail!("That tag no longer exists");
+        }
+        Ok(())
+    }
+
+    /// Gives everything tagged `from` the tag `into`, and deletes `from`.
+    pub fn merge_tags(&self, from: i64, into: i64) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let found: i64 = tx.query_row(
+            "SELECT count(*) FROM tags WHERE id IN (?1, ?2)",
+            [from, into],
+            |r| r.get(0),
+        )?;
+        if found != 2 {
+            bail!("That tag no longer exists");
+        }
+        for (table, column) in [("photo_tags", "photo_id"), ("folder_tags", "folder_id")] {
+            tx.execute(
+                &format!(
+                    "INSERT INTO {table}({column}, tag_id)
+                     SELECT {column}, ?2 FROM {table} WHERE tag_id = ?1
+                     ON CONFLICT DO NOTHING"
+                ),
+                [from, into],
+            )?;
+        }
+        // Also takes it off everything.
+        tx.execute("DELETE FROM tags WHERE id = ?1", [from])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Deletes a tag, and so takes it off everything that has it.
+    pub fn delete_tag(&self, id: i64) -> Result<()> {
+        self.conn()
+            .execute("DELETE FROM tags WHERE id = ?1", [id])?;
+        Ok(())
+    }
+}
+
+fn usable_name(name: &str) -> Result<String> {
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    if name.is_empty() {
+        bail!("Type a name for the tag");
+    }
+    if name.chars().count() > MAX_LENGTH {
+        bail!("Tag names can have up to {MAX_LENGTH} characters");
+    }
+    Ok(name)
 }
 
 fn tables(targets: &Targets) -> [(&str, &str, &str, &[i64]); 2] {

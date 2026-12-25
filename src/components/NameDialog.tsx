@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from "react";
 interface Props {
   title: string;
   name: string;
+  maxLength: number;
   /** What the button says. */
   action: string;
   /** Rejects with a reason if the name cannot be used. */
@@ -10,8 +11,8 @@ interface Props {
   onClose: () => void;
 }
 
-/** Asks for the name of a playlist. */
-export function NameDialog({ title, name, action, onSave, onClose }: Props) {
+/** Asks for the name of a playlist or tag. */
+export function NameDialog({ title, name, maxLength, action, onSave, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const id = useId();
@@ -43,7 +44,7 @@ export function NameDialog({ title, name, action, onSave, onClose }: Props) {
         <input
           ref={input}
           value={text}
-          maxLength={80}
+          maxLength={maxLength}
           placeholder="Name"
           aria-label="Name"
           spellCheck={false}

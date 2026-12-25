@@ -1,5 +1,5 @@
-//! Playlists of videos, in an order the user chooses. The same video can be in a
-//! playlist more than once.
+//! Playlists of videos and photos, in an order the user chooses. The same one can
+//! be in a playlist more than once.
 
 use crate::library::{Library, Photo, photo_columns};
 use crate::tags::tag_ids;
@@ -15,7 +15,7 @@ const MAX_LENGTH: usize = 80;
 pub struct Playlist {
     pub id: i64,
     pub name: String,
-    /// How many of its videos can be played now.
+    /// How many of its files can be shown now.
     pub count: i64,
     /// How many are not in the library at the moment.
     pub missing: i64,
@@ -24,10 +24,10 @@ pub struct Playlist {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Item {
-    /// Tells apart two of the same video.
+    /// Tells apart two of the same file.
     pub item_id: i64,
     #[serde(flatten)]
-    pub video: Photo,
+    pub photo: Photo,
 }
 
 impl Library {
@@ -54,7 +54,7 @@ impl Library {
         Ok(playlists)
     }
 
-    /// The videos of a playlist in order, without those that are missing.
+    /// What is in a playlist in order, without those that are missing.
     pub fn playlist_items(&self, id: i64) -> Result<Vec<Item>> {
         let conn = self.conn();
         let tag_ids = tag_ids(&conn, "photo_tags", "photo_id")?;
@@ -68,7 +68,7 @@ impl Library {
             .query_map([id], |r| {
                 Ok(Item {
                     item_id: r.get("item_id")?,
-                    video: self.read_photo(r, &tag_ids)?,
+                    photo: self.read_photo(r, &tag_ids)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -92,15 +92,15 @@ impl Library {
         Ok(())
     }
 
-    /// Deletes a playlist. Its videos stay in the library.
+    /// Deletes a playlist. Its files stay in the library.
     pub fn delete_playlist(&self, id: i64) -> Result<()> {
         self.conn()
             .execute("DELETE FROM playlists WHERE id = ?1", [id])?;
         Ok(())
     }
 
-    /// Adds videos to the end, in the given order. Leaves out photos. Returns how
-    /// many were added.
+    /// Adds photos and videos to the end, in the given order. Returns how many were
+    /// added.
     pub fn add_to_playlist(&self, id: i64, photo_ids: &[i64]) -> Result<usize> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
@@ -116,7 +116,7 @@ impl Library {
                 "INSERT INTO playlist_items(playlist_id, photo_id, position)
                  SELECT ?1, id, (SELECT coalesce(max(position), 0) + 1 FROM playlist_items
                                  WHERE playlist_id = ?1)
-                 FROM photos WHERE id = ?2 AND video = 1",
+                 FROM photos WHERE id = ?2",
             )?;
             for photo_id in photo_ids {
                 added += insert.execute([id, *photo_id])?;
@@ -132,7 +132,7 @@ impl Library {
         Ok(())
     }
 
-    /// Puts the given items in this order. Others, such as missing videos, stay
+    /// Puts the given items in this order. Others, such as missing files, stay
     /// where they are in between.
     pub fn reorder_playlist(&self, id: i64, item_ids: &[i64]) -> Result<()> {
         let mut conn = self.conn();

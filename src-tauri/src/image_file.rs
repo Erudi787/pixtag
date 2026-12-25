@@ -1,6 +1,6 @@
 //! Reading a single photo or video: content hash, metadata and thumbnail.
 
-use crate::video;
+use crate::{heic, video};
 use anyhow::{Context, Result, anyhow};
 use exif::{Exif, In, Tag, Value};
 use image::codecs::{jpeg::JpegEncoder, webp::WebPEncoder};
@@ -14,7 +14,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 
-const EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp", "gif", "bmp"];
+const EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif"];
 const THUMB_SIZE: u32 = 320;
 const HASH_CHUNK: u64 = 64 * 1024;
 
@@ -107,10 +107,13 @@ fn read_video(path: &Path, thumbs_dir: &Path, hash: &str, cached: Option<&str>) 
 }
 
 fn reuse(path: &Path, thumb: &str) -> Result<Details> {
-    let mut decoder = ImageReader::open(path)?
-        .with_guessed_format()?
-        .into_decoder()?;
-    let (_, (width, height)) = orientation_and_size(&mut decoder);
+    let (width, height) = match heic::size(path)? {
+        Some(size) => size,
+        None => {
+            let reader = ImageReader::open(path)?.with_guessed_format()?;
+            orientation_and_size(&mut reader.into_decoder()?).1
+        }
+    };
     Ok(Details {
         thumb: Some(thumb.to_string()),
         width: Some(width),
@@ -121,19 +124,16 @@ fn reuse(path: &Path, thumb: &str) -> Result<Details> {
 
 fn make(path: &Path, thumbs_dir: &Path, hash: &str) -> Result<Details> {
     let bytes = fs::read(path)?;
-    let mut decoder = ImageReader::new(Cursor::new(&bytes))
-        .with_guessed_format()?
-        .into_decoder()?;
-    let (orientation, (width, height)) = orientation_and_size(&mut decoder);
-    let icc = decoder.icc_profile().ok().flatten();
-    let full = match decode_webp(&bytes) {
-        Some(image) => image,
-        None => DynamicImage::from_decoder(decoder)?,
-    };
-    let mut thumb = if full.width().max(full.height()) > THUMB_SIZE {
-        full.thumbnail(THUMB_SIZE, THUMB_SIZE)
+    let Decoded {
+        image,
+        icc,
+        orientation,
+        size: (width, height),
+    } = decode(&bytes)?;
+    let mut thumb = if image.width().max(image.height()) > THUMB_SIZE {
+        image.thumbnail(THUMB_SIZE, THUMB_SIZE)
     } else {
-        full
+        image
     };
     thumb.apply_orientation(orientation);
     Ok(Details {
@@ -143,6 +143,44 @@ fn make(path: &Path, thumbs_dir: &Path, hash: &str) -> Result<Details> {
         width: Some(width),
         height: Some(height),
         ..Details::default()
+    })
+}
+
+struct Decoded {
+    image: DynamicImage,
+    /// The colour profile.
+    icc: Option<Vec<u8>>,
+    /// How to turn it.
+    orientation: Orientation,
+    /// The size once it is turned.
+    size: (u32, u32),
+}
+
+fn decode(bytes: &[u8]) -> Result<Decoded> {
+    if heic::is_heic(bytes) {
+        // One thread, as a scan reads as many photos at once as there are cores.
+        let (image, icc) = heic::decode(bytes, 1)?;
+        return Ok(Decoded {
+            size: (image.width(), image.height()),
+            orientation: Orientation::NoTransforms,
+            image,
+            icc,
+        });
+    }
+    let mut decoder = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()?
+        .into_decoder()?;
+    let (orientation, size) = orientation_and_size(&mut decoder);
+    let icc = decoder.icc_profile().ok().flatten();
+    let image = match decode_webp(bytes) {
+        Some(image) => image,
+        None => DynamicImage::from_decoder(decoder)?,
+    };
+    Ok(Decoded {
+        image,
+        icc,
+        orientation,
+        size,
     })
 }
 

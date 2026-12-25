@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "notices": "node scripts/notices.mjs"
   },
   "dependencies": {
     "@tanstack/react-virtual": "^3.15.4",

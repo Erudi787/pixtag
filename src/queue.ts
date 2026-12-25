@@ -1,7 +1,7 @@
 import type { Photo } from "./api";
 import { entryKey } from "./selection";
 
-/** `off` stops at the end, `all` starts over there, and `one` repeats the same video. */
+/** `off` stops at the end, `all` starts over there, and `one` stays on the same file. */
 export type Loop = "off" | "all" | "one";
 
 /** Keys of a list in random order, starting with the one being shown. */

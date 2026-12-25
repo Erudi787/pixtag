@@ -3,7 +3,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 interface Props {
   x: number;
   y: number;
-  items: { label: string; hint: string; run: () => void }[];
+  /** The hint is the key that does the same, if any. */
+  items: { label: string; hint?: string; run: () => void }[];
   onClose: () => void;
 }
 
@@ -61,7 +62,7 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
           }}
         >
           <span>{label}</span>
-          <span className="count">{hint}</span>
+          {hint && <span className="count">{hint}</span>}
         </button>
       ))}
     </div>

@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import type { Playlist, PlaylistItem } from "../api";
-import { folderName, formatDuration, parentPath, plural } from "../folders";
+import { countFiles, folderName, formatDuration, parentPath } from "../folders";
 import { ReorderList, type ListControl } from "./ReorderList";
 
 const ROW = 60;
@@ -19,7 +19,7 @@ interface Props {
   reveal: number | null;
 }
 
-/** Shows the videos of a playlist in order, to play, move and remove them. */
+/** Shows what is in a playlist in order, to play, move and remove them. */
 export function PlaylistView(props: Props) {
   const { playlist, items, onPlay, onReorder, onRemove, onRename, onDelete, reveal } = props;
   /** An order that is not saved and loaded again yet. */
@@ -47,8 +47,9 @@ export function PlaylistView(props: Props) {
       <header>
         <h1>{playlist.name}</h1>
         <span className="summary">
-          {plural(items.length, "video")}
-          {length > 0 && `, ${formatDuration(length)}`}
+          {countFiles(items)}
+          {length > 0 &&
+            `, ${formatDuration(length)}${items.every((item) => item.video) ? "" : " of video"}`}
           {playlist.missing > 0 && `, ${playlist.missing.toLocaleString()} missing`}
         </span>
         <span className="header-actions">
@@ -68,7 +69,7 @@ export function PlaylistView(props: Props) {
       </header>
       {playlist.missing > 0 && (
         <p className="page-note">
-          Missing videos were moved, deleted, or are in a folder that is not in pixtag now. They
+          Missing files were moved, deleted, or are in a folder that is not in pixtag now. They
           return to their place once pixtag finds them again.
         </p>
       )}
@@ -77,7 +78,7 @@ export function PlaylistView(props: Props) {
           items={shown}
           idOf={(item) => item.itemId}
           nameOf={(item) => item.name}
-          label={`Videos in ${playlist.name}`}
+          label={`Files in ${playlist.name}`}
           rowHeight={ROW}
           byGrip
           onReorder={(order) => setDraft({ of: items, order })}
@@ -120,8 +121,8 @@ export function PlaylistView(props: Props) {
       ) : (
         <div className="empty">
           <p>
-            Nothing here yet. Open a folder, select videos and press A, or right-click a video, to
-            add it to this playlist.
+            Nothing here yet. Open a folder, select photos or videos and press A, or right-click
+            one, to add them to this playlist.
           </p>
         </div>
       )}

@@ -11,6 +11,7 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, type Photo } from "../api";
 import { InfoPanel } from "./InfoPanel";
+import { PHOTO_SECONDS, PhotoControls } from "./PhotoControls";
 import { QueuePanel } from "./QueuePanel";
 import { formatDuration } from "../folders";
 import { arrange, shuffledKeys, type Loop } from "../queue";
@@ -37,6 +38,7 @@ const LONG_SEEK = 30;
 const SEEK_KEY = "seekSeconds";
 const VOLUME_KEY = "volume";
 const AUTOPLAY_KEY = "autoplay";
+const PHOTO_SECONDS_KEY = "photoSeconds";
 /** Moving the pointer less than this is a click, not a drag. */
 const CLICK_PIXELS = 4;
 /** Screen pixels per photo pixel. */
@@ -55,14 +57,14 @@ interface View {
 }
 
 interface Props {
-  /** The open folder's photos and videos, or the playlist's videos. */
+  /** The open folder's photos and videos, or what is in the playlist. */
   listed: Photo[];
   photo: Photo;
   /** The playlist that is playing, if any, and how it was started. */
   playlist: {
     name: string;
     shuffled: boolean;
-    /** Whether to pass a first video that cannot play, rather than show it. */
+    /** Whether to pass a first file that cannot be shown, rather than say so. */
     skip: boolean;
   } | null;
   /** Something to tell in passing. */
@@ -72,7 +74,7 @@ interface Props {
   /** Leaves the keyboard to a dialog in front. */
   paused: boolean;
   onTag: () => void;
-  /** Offers to add the video to a playlist. */
+  /** Offers to add the photo or video to a playlist. */
   onAdd: () => void;
   onShow: (photo: Photo) => void;
   onClose: () => void;
@@ -108,11 +110,14 @@ export function Viewer(props: Props) {
   const [loop, setLoop] = useState<Loop>("off");
   /** Whether to go on to the next video outside playlists. */
   const [autoplay, setAutoplay] = useState(() => localStorage.getItem(AUTOPLAY_KEY) === "on");
+  /** Whether the photos of a playlist follow each other by themselves. */
+  const [sliding, setSliding] = useState(true);
+  const [photoSeconds, setPhotoSeconds] = useState(savedPhotoSeconds);
   /** Whether what is shown was reached without the user choosing it. */
   const automatic = useRef(playlist?.skip ?? false);
   /** Whether to start the video at the beginning, wherever it was left. */
   const fromStart = useRef(false);
-  /** How many videos in a row could not play. */
+  /** How many files in a row could not be shown. */
   const skipped = useRef(0);
   /** The video that continued where it was left, and at how many seconds. */
   const [resumed, setResumed] = useState<{ key: string; at: number } | null>(null);
@@ -292,10 +297,11 @@ export function Viewer(props: Props) {
   };
   const step = (direction: 1 | -1) => show(beside(index, direction) ?? index);
 
-  /** Goes on to the next video, passing photos. */
+  /** Goes on to what is next in a playlist, or to the next video in a folder. */
   const advance = () => {
+    const passes = (at: number) => !playlist && !photos[at].video;
     let next = beside(index, 1);
-    while (next !== null && next !== index && !photos[next].video) next = beside(next, 1);
+    while (next !== null && next !== index && passes(next)) next = beside(next, 1);
     if (next !== null && next !== index) return show(next, true);
     // The only video, in a loop.
     if (loop === "all" && video) {
@@ -309,6 +315,25 @@ export function Viewer(props: Props) {
     if (!automatic.current || ++skipped.current >= photos.length) return;
     advance();
   };
+
+  const showsSlides = playlist !== null && !photo.video;
+  const toggleSlides = () => {
+    // Playing from the end starts over.
+    if (!sliding && beside(index, 1) === null) show(0, true);
+    setSliding(!sliding);
+  };
+  const endSlide = useEffectEvent(() => {
+    if (beside(index, 1) === null) setSliding(false);
+    else advance();
+  });
+  // Someone who zooms in is still looking.
+  const timed =
+    showsSlides && sliding && !paused && !zoomed && loop !== "one" && settled === current;
+  useEffect(() => {
+    if (!timed) return;
+    const timer = setTimeout(endSlide, photoSeconds * 1000);
+    return () => clearTimeout(timer);
+  }, [timed, current, photoSeconds]);
 
   const cycleLoop = () =>
     setLoop(loop === "one" ? "off" : loop === "off" && playlist ? "all" : "one");
@@ -357,7 +382,12 @@ export function Viewer(props: Props) {
           "<": () => changeSpeed(-1),
           ">": () => changeSpeed(1),
         }
-      : {};
+      : showsSlides
+        ? {
+            " ": () => !event.repeat && toggleSlides(),
+            k: () => !event.repeat && toggleSlides(),
+          }
+        : {};
     const actions: Record<string, () => void> = {
       ...videoActions,
       ArrowLeft: () => arrow(-1),
@@ -372,7 +402,8 @@ export function Viewer(props: Props) {
       "0": resetView,
       "1": () => (vr ? resetView() : zoom(() => actual)),
       i: () => togglePanel("info"),
-      ...(photo.video && { a: onAdd, r: () => !event.repeat && cycleLoop() }),
+      a: onAdd,
+      ...((photo.video || playlist) && { r: () => !event.repeat && cycleLoop() }),
       ...(playlist && {
         q: () => togglePanel("queue"),
         s: () => !event.repeat && toggleShuffle(),
@@ -501,11 +532,9 @@ export function Viewer(props: Props) {
         <button title={tags.join(", ") || "Add tags (T)"} onClick={onTag}>
           Tags{tags.length > 0 && ` (${tags.length})`}
         </button>
-        {photo.video && (
-          <button title="Add to a playlist (A)" onClick={onAdd}>
-            + Playlist
-          </button>
-        )}
+        <button title="Add to a playlist (A)" onClick={onAdd}>
+          + Playlist
+        </button>
         {playlist && (
           <button
             aria-pressed={panel === "queue"}
@@ -637,6 +666,23 @@ export function Viewer(props: Props) {
           onDone={() => root.current?.focus()}
         />
       )}
+      {showsSlides && (
+        <PhotoControls
+          onClick={takeKeysBack}
+          playing={sliding}
+          onPlay={toggleSlides}
+          seconds={photoSeconds}
+          onSeconds={(seconds) => {
+            setPhotoSeconds(seconds);
+            localStorage.setItem(PHOTO_SECONDS_KEY, String(seconds));
+          }}
+          loop={loop}
+          onLoop={cycleLoop}
+          shuffled={order !== null}
+          onShuffle={toggleShuffle}
+          onDone={() => root.current?.focus()}
+        />
+      )}
     </div>
   );
 }
@@ -765,12 +811,17 @@ function savedSeekStep(): number {
   return SEEK_STEPS.includes(saved) ? saved : 10;
 }
 
+function savedPhotoSeconds(): number {
+  const saved = Number(localStorage.getItem(PHOTO_SECONDS_KEY));
+  return PHOTO_SECONDS.includes(saved) ? saved : 5;
+}
+
 /** Includes the hash, so a photo edited since is loaded again. */
 function fileKey(photo: Photo): string {
   return `${photo.id}-${photo.hash}`;
 }
 
-/** Also tells apart two of the same video in a playlist. */
+/** Also tells apart two of the same file in a playlist. */
 function slideKey(photo: Photo): string {
   return `${entryKey(photo)}-${photo.hash}`;
 }

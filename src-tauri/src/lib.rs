@@ -1,5 +1,6 @@
 mod config;
 mod db;
+mod heic;
 mod image_file;
 mod library;
 mod missing;
@@ -142,6 +143,21 @@ async fn remove_tag(
     tag_id: i64,
 ) -> CommandResult<()> {
     run_on_library(state, move |library| library.remove_tag(&targets, tag_id)).await
+}
+
+#[tauri::command]
+async fn rename_tag(state: State<'_, LibraryState>, id: i64, name: String) -> CommandResult<()> {
+    run_on_library(state, move |library| library.rename_tag(id, &name)).await
+}
+
+#[tauri::command]
+async fn merge_tags(state: State<'_, LibraryState>, from: i64, into: i64) -> CommandResult<()> {
+    run_on_library(state, move |library| library.merge_tags(from, into)).await
+}
+
+#[tauri::command]
+async fn delete_tag(state: State<'_, LibraryState>, id: i64) -> CommandResult<()> {
+    run_on_library(state, move |library| library.delete_tag(id)).await
 }
 
 #[tauri::command]
@@ -415,6 +431,10 @@ fn serve_file(app: &AppHandle, request: &Request<Vec<u8>>) -> anyhow::Result<Res
     let response = Response::builder().header(header::CACHE_CONTROL, "no-store");
     if !video::is_video(&path) {
         let bytes = std::fs::read(path)?;
+        if heic::is_heic(&bytes) {
+            let (mime, bytes) = heic::for_window(&bytes)?;
+            return Ok(response.header(header::CONTENT_TYPE, mime).body(bytes)?);
+        }
         let mime = image::guess_format(&bytes)
             .map_or("application/octet-stream", |format| format.to_mime_type());
         return Ok(response.header(header::CONTENT_TYPE, mime).body(bytes)?);
@@ -492,6 +512,9 @@ pub fn run() {
             list_tags,
             add_tag,
             remove_tag,
+            rename_tag,
+            merge_tags,
+            delete_tag,
             list_playlists,
             playlist_items,
             create_playlist,

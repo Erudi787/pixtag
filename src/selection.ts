@@ -6,7 +6,7 @@ export type Selection = ReadonlySet<string>;
 export const photoKey = (id: number) => `p${id}`;
 export const folderKey = (id: number) => `f${id}`;
 
-/** Tells apart what is in a list, even two of the same video in a playlist. */
+/** Tells apart what is in a list, even two of the same file in a playlist. */
 export const entryKey = (photo: Photo) =>
   photo.itemId === undefined ? photoKey(photo.id) : `i${photo.itemId}`;
 

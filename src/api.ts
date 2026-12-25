@@ -35,14 +35,14 @@ export interface Photo {
   /** Where to continue a video that was left partway. */
   resumeMs: number | null;
   tagIds: number[];
-  /** Tells apart two of the same video in a playlist. Only set there. */
+  /** Tells apart two of the same file in a playlist. Only set there. */
   itemId?: number;
 }
 
 export interface Playlist {
   id: number;
   name: string;
-  /** How many of its videos can be played now. */
+  /** How many of its files can be shown now. */
   count: number;
   /** How many are not in the library at the moment. */
   missing: number;
@@ -161,6 +161,11 @@ export const api = {
   listTags: (folderId: number | null) => invoke<Tag[]>("list_tags", { folderId }),
   addTag: (targets: Targets, name: string) => invoke<void>("add_tag", { targets, name }),
   removeTag: (targets: Targets, tagId: number) => invoke<void>("remove_tag", { targets, tagId }),
+  /** Fails if another tag has that name. */
+  renameTag: (id: number, name: string) => invoke<void>("rename_tag", { id, name }),
+  /** Gives everything tagged `from` the tag `into`, and deletes `from`. */
+  mergeTags: (from: number, into: number) => invoke<void>("merge_tags", { from, into }),
+  deleteTag: (id: number) => invoke<void>("delete_tag", { id }),
   listPlaylists: () => invoke<Playlist[]>("list_playlists"),
   playlistItems: (id: number) => invoke<PlaylistItem[]>("playlist_items", { id }),
   createPlaylist: (name: string) => invoke<number>("create_playlist", { name }),

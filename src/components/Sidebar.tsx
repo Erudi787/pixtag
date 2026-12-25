@@ -23,18 +23,21 @@ interface Props {
   onNewPlaylist: () => void;
   /** How many files are gone from the folders. */
   missing: number;
-  /** Whether the missing files are shown, instead of a folder. */
-  showsMissing: boolean;
+  /** The page that is shown instead of a folder. */
+  page: "missing" | "tags" | null;
   onMissing: () => void;
+  onManageTags: () => void;
+  onTagMenu: (tag: Tag, x: number, y: number) => void;
   onData: () => void;
 }
 
 export function Sidebar(props: Props) {
   const { tree, busy, onSelect, onAdd, onRescan, onRemove, onTag } = props;
   const { tags, filter, onFilter, playlists, playlist, onPlaylist, onNewPlaylist } = props;
-  const { missing, showsMissing, onMissing, onData } = props;
+  const { missing, page, onMissing, onManageTags, onTagMenu, onData } = props;
+  const showsMissing = page === "missing";
   /** Undefined while something else is open instead of a folder. */
-  const selected = playlist === null && !showsMissing ? props.selected : undefined;
+  const selected = playlist === null && page === null ? props.selected : undefined;
   const filtering = filter.tagIds.length > 0;
   const [collapsed, setCollapsed] = useState<ReadonlySet<number>>(new Set());
   /** What opening the folder shows: its photos, or what matches the filter. */
@@ -133,7 +136,14 @@ export function Sidebar(props: Props) {
         </div>
       )}
       <Playlists playlists={playlists} open={playlist} onOpen={onPlaylist} onNew={onNewPlaylist} />
-      <TagFilter tags={tags} filter={filter} onChange={onFilter} />
+      <TagFilter
+        tags={tags}
+        filter={filter}
+        onChange={onFilter}
+        onMenu={onTagMenu}
+        managing={page === "tags"}
+        onManage={onManageTags}
+      />
       <button className="add-folder" disabled={busy} onClick={onAdd}>
         Add folder
       </button>

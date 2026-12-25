@@ -2,7 +2,15 @@
 
 A desktop photo and video viewer for tagging, filtering and batch-renaming local files. Built with Tauri 2 (Rust), React and TypeScript.
 
-> **Status: early development.** You can add folders, browse their photos and videos, view and play them, tag them, filter by tag, rename them in batches and play videos from playlists. `pixtag` is a working title.
+![A folder of photos in pixtag, with its tags on the left](docs/grid.jpg)
+
+## Install
+
+Download the installer from the [latest release](https://github.com/Erudi787/pixtag/releases/latest) and run it. It needs Windows 10 or 11, and no administrator rights.
+
+The installer is not signed, so Windows may say that it protected your PC. If you downloaded it from this page, click **More info**, then **Run anyway**.
+
+A newer version installs over the old one and keeps your library. Uninstalling keeps it too, unless you tick the box to delete the application data. That box only covers the default location, not a folder you chose under **Data location**.
 
 ## Roadmap
 
@@ -15,6 +23,7 @@ A desktop photo and video viewer for tagging, filtering and batch-renaming local
 - [x] **7. Videos:** play, seek, change speed, zoom, unwrap VR videos, and list them with or without photos
 - [x] **8. Playlists:** play videos in your own order, with loop, shuffle and a queue, and continue where you left off
 - [x] **9. Polish:** notice changes in folders by itself, clear up missing files, and choose where data is stored
+- [x] **10. Version 1:** HEIC photos, renaming and merging tags, photos in playlists, and an installer
 
 ## Design
 
@@ -25,15 +34,17 @@ A desktop photo and video viewer for tagging, filtering and batch-renaming local
 
 ## Tagging
 
-Right-click a photo or folder to tag it, or a video and choose **Edit tags**. To tag several at once, tick their circles, or use Ctrl+click and Shift+click, then press `T`. A folder's tags belong to the folder itself, not to the photos inside.
+Right-click a photo or video and choose **Edit tags**, or right-click a folder. To tag several at once, tick their circles, or use Ctrl+click and Shift+click, then press `T`. A folder's tags belong to the folder itself, not to the photos inside.
 
 Removing a folder from pixtag keeps its tags in the database, so they return if you add it again.
+
+To rename, merge or delete tags, click **Manage** next to **Tags** in the left panel, or right-click a tag there. Giving a tag the name of another one merges the two, after asking. That and deleting cannot be undone.
 
 | Key in the grid | Action |
 |---|---|
 | `T` | Tag the selection, or the focused photo or folder |
 | Ctrl+A | Select all photos shown |
-| `A` | Add the selected videos, or the focused one, to a playlist |
+| `A` | Add the selected photos and videos, or the focused one, to a playlist |
 | Esc | Clear the selection |
 
 ## Filtering and sorting
@@ -72,6 +83,7 @@ A rename happens completely or not at all, and never replaces another file. If p
 | Double-click | Switch between fit and actual size |
 | `0` / `1` | Fit to window / actual size |
 | `T` | Tags |
+| `A` | Add to a playlist |
 | `I` | Info |
 | `F` or F11 | Full screen |
 | Esc | Leave full screen, then close |
@@ -86,10 +98,16 @@ And for videos:
 | Up / Down | Volume |
 | `M` | Mute |
 | `V` | Unwrap as a VR video, or show it as it is |
-| `R` | Loop: off or this video. In a playlist: off, the playlist, or this video |
-| `A` | Add to a playlist |
-| `S` | Shuffle, in a playlist |
-| `Q` | Show what plays next, in a playlist |
+| `R` | Loop: off or this video |
+
+And in a playlist, for photos too:
+
+| Key | Action |
+|---|---|
+| Space or `K` | Play / pause |
+| `R` | Loop: off, the playlist, or what is shown |
+| `S` | Shuffle |
+| `Q` | Show what plays next |
 
 Hold the mouse over the progress bar to see a preview of that moment, and click to go there.
 
@@ -103,13 +121,13 @@ If you leave a video of a minute or longer partway, it continues there the next 
 
 ## Playlists
 
-Select videos in a folder and press `A`, or right-click one, to add them to a playlist or a new one. A playlist can have videos from different folders, and the same video more than once. Photos cannot be added.
+Select photos or videos in a folder and press `A`, or right-click one, to add them to a playlist or a new one. A playlist can mix both, from different folders, and have the same one more than once.
 
-Open a playlist from the left panel to play or shuffle it. Drag videos by their handle to change the order. Deleting a playlist, or removing a video from one, never touches the files.
+Open a playlist from the left panel to play or shuffle it. Drag its rows by their handle to change the order. Deleting a playlist, or removing something from one, never touches the files.
 
-Playlists go on to the next video by themselves, passing any that pixtag cannot play. Loop and shuffle last until you leave the viewer. Shuffling does not change the order of the playlist itself.
+Playlists go on by themselves, passing any file that pixtag cannot show. Photos stay for 5 seconds, or as long as you choose in the bar below them, from 2 to 60 seconds. They wait while you are zoomed in. Loop and shuffle last until you leave the viewer. Shuffling does not change the order of the playlist itself.
 
-Like tags, playlists follow videos that are moved or renamed. A video that is missing keeps its place for when it returns.
+Like tags, playlists follow files that are moved or renamed. A file that is missing keeps its place for when it returns.
 
 ## VR videos
 
@@ -121,7 +139,7 @@ Videos with two pictures, one for each eye, show the left or top one. If a batch
 
 ## Supported files
 
-Photos: JPG, PNG, WebP, GIF and BMP. HEIC and RAW are not supported yet.
+Photos: JPG, PNG, WebP, GIF, BMP and HEIC. pixtag reads HEIC photos by itself, so Windows needs no extra codec. HEIC photos with 10-bit colour, AVIF and RAW are not supported.
 
 Videos: MP4, MOV, MKV and WebM with H.264, VP9 or AV1 video play in pixtag. HEVC (H.265), which many phones record, needs a decoder that Windows does not always have. AVI, WMV, MPG, MTS, 3GP and FLV files can be listed, tagged and renamed, but usually not played. For any video that pixtag can't play, it offers to open it in your default player.
 
@@ -153,4 +171,6 @@ npm run tauri dev     # run the app with hot reload
 npm run tauri build   # build an installer
 ```
 
-In `src-tauri`, `cargo test` runs the backend tests.
+In `src-tauri`, `cargo test` runs the backend tests. The app icon is drawn in `src-tauri/icons/icon.svg`; `npx tauri icon` makes the other sizes from it.
+
+`npm run notices` updates `THIRD-PARTY-NOTICES.txt`, which comes with the app. Run it after changing dependencies.

@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
   type ReactNode,
 } from "react";
 import { listen } from "@tauri-apps/api/event";
@@ -32,6 +33,7 @@ import { PlaylistView } from "./components/PlaylistView";
 import { RenameDialog } from "./components/RenameDialog";
 import { Sidebar } from "./components/Sidebar";
 import { TagEditor } from "./components/TagEditor";
+import { TagsPage } from "./components/TagsPage";
 import { Viewer } from "./components/Viewer";
 import {
   buildTree,
@@ -93,17 +95,20 @@ export default function App() {
     null,
   );
   const [missingCount, setMissingCount] = useState(0);
-  /** Whether the missing files are shown instead of a folder. */
-  const [showsMissing, setShowsMissing] = useState(false);
+  /** The page that is shown instead of a folder. */
+  const [page, setPage] = useState<"missing" | "tags" | null>(null);
+  const showsMissing = page === "missing";
   const [missingFiles, setMissingFiles] = useState<MissingFile[] | null>(null);
-  /** Videos to choose a playlist for. */
-  const [adding, setAdding] = useState<number[] | null>(null);
-  /** The playlist to name, or null for a new one. */
-  const [naming, setNaming] = useState<{ playlist: Playlist | null } | null>(null);
+  /** What to choose a playlist for. */
+  const [adding, setAdding] = useState<Photo[] | null>(null);
+  /** The playlist to name, or null for a new one, or the tag to name. */
+  const [naming, setNaming] = useState<{ playlist: Playlist | null } | { tag: Tag } | null>(null);
   /** Whether the window about the data location is open. */
   const [locating, setLocating] = useState(false);
-  /** What a right-click was on. */
-  const [menu, setMenu] = useState<{ key: string; x: number; y: number } | null>(null);
+  /** What a right-click offers, and where. */
+  const [menu, setMenu] = useState<Omit<ComponentProps<typeof ContextMenu>, "onClose"> | null>(
+    null,
+  );
   const [viewing, setViewing] = useState<Photo | null>(null);
   /** How the playlist was started. */
   const [playing, setPlaying] = useState({ shuffled: false, skip: false });
@@ -229,7 +234,7 @@ export default function App() {
 
   const openFolder = (id: number | null) => {
     setPlaylistId(null);
-    setShowsMissing(false);
+    setPage(null);
     setSelected(id);
     setSelection(NOTHING);
     setKeep([]);
@@ -237,22 +242,22 @@ export default function App() {
 
   const openPlaylist = (id: number) => {
     setPlaylistId(id);
-    setShowsMissing(false);
+    setPage(null);
     setLastViewed(null);
     setSelection(NOTHING);
     setKeep([]);
   };
 
-  const openMissing = () => {
+  const openPage = (page: "missing" | "tags") => {
     setPlaylistId(null);
-    setShowsMissing(true);
+    setPage(page);
     setSelection(NOTHING);
     setKeep([]);
   };
 
   const changeFilter = (next: Filter) => {
     setPlaylistId(null);
-    setShowsMissing(false);
+    setPage(null);
     setFilter(next);
     setSelection(NOTHING);
     setKeep([]);
@@ -317,8 +322,8 @@ export default function App() {
     setViewing(item ?? items[shuffled ? Math.floor(Math.random() * items.length) : 0]);
   };
 
-  /** Changes a playlist, without waiting for a scan. */
-  async function changePlaylist(work: () => Promise<string | null>) {
+  /** Changes a playlist or tag, without waiting for a scan. */
+  async function change(work: () => Promise<string | null>) {
     setError(null);
     setUndoable(null);
     try {
@@ -330,16 +335,58 @@ export default function App() {
   }
 
   const deletePlaylist = ({ id, name }: Playlist) =>
-    changePlaylist(async () => {
+    change(async () => {
       const agreed = await confirm(
-        `Delete the playlist "${name}"?\n\nIts videos and their files stay where they are.`,
+        `Delete the playlist "${name}"?\n\nIts files stay where they are.`,
         { title: "Delete playlist", kind: "warning", okLabel: "Delete" },
       );
       if (!agreed) return null;
       await api.deletePlaylist(id);
       setPlaylistId(null);
-      return `Deleted ${name}. Its videos were not touched.`;
+      return `Deleted ${name}. Its files were not touched.`;
     });
+
+  const deleteTag = ({ id, name, uses }: Tag) =>
+    change(async () => {
+      const where =
+        uses > 0
+          ? `${plural(uses, "item")} will lose it.`
+          : "Nothing in your folders has it now, but missing files or removed folders may.";
+      const agreed = await confirm(
+        `Delete the tag "${name}"?\n\n${where} No files are changed. This cannot be undone.`,
+        { title: "Delete tag", kind: "warning", okLabel: "Delete" },
+      );
+      if (!agreed) return null;
+      await api.deleteTag(id);
+      return `Deleted the tag ${name}.`;
+    });
+
+  /** Renames a tag, or merges it into the one that has this name. Returns whether it did. */
+  async function renameTag(tag: Tag, text: string): Promise<boolean> {
+    const name = text.split(/\s+/).filter(Boolean).join(" ");
+    const lower = name.toLowerCase();
+    const other = tags.find(({ id, name }) => id !== tag.id && name.toLowerCase() === lower);
+    if (other) {
+      const agreed = await confirm(
+        `You already have a tag called "${other.name}".\n\nMerge "${tag.name}" into it? Everything tagged "${tag.name}" is then tagged "${other.name}". This cannot be undone.`,
+        { title: "Merge tags", kind: "warning", okLabel: "Merge" },
+      );
+      if (!agreed) return false;
+      await api.mergeTags(tag.id, other.id);
+      if (filter.tagIds.includes(tag.id)) {
+        const tagIds = filter.tagIds.map((id) => (id === tag.id ? other.id : id));
+        setFilter({ ...filter, tagIds: [...new Set(tagIds)] });
+      }
+    } else {
+      await api.renameTag(tag.id, name);
+    }
+    setError(null);
+    setUndoable(null);
+    setNotice(
+      other ? `Merged ${tag.name} into ${other.name}.` : `Renamed the tag ${tag.name} to ${name}.`,
+    );
+    return true;
+  }
 
   const forgetMissing = (files: MissingFile[]) =>
     run(async () => {
@@ -356,12 +403,10 @@ export default function App() {
       );
     });
 
-  /** The videos among these tiles, in the order shown. */
-  const videosIn = (keys: Iterable<string>) => {
+  /** The photos and videos among these tiles, in the order shown. */
+  const filesIn = (keys: Iterable<string>) => {
     const wanted = new Set(keys);
-    return (photos ?? [])
-      .filter((photo) => photo.video && wanted.has(photoKey(photo.id)))
-      .map((photo) => photo.id);
+    return (photos ?? []).filter((photo) => wanted.has(photoKey(photo.id)));
   };
 
   const tagNamesById = useMemo(() => new Map(tags.map((tag) => [tag.id, tag.name])), [tags]);
@@ -400,17 +445,31 @@ export default function App() {
 
   /** Tags one tile, or the whole selection when the tile is part of it. */
   const targetsOf = (key: string) => (chosen.has(key) ? [...chosen] : [key]);
-  const tag = (key: string) => setTagging(targetsOf(key));
-  /** Only videos have more to offer than tags. */
-  const openMenu = (key: string, x: number, y: number) =>
-    videosIn(targetsOf(key)).length > 0 ? setMenu({ key, x, y }) : tag(key);
-  const chosenVideos = videosIn(chosen);
+  /** Folders have nothing to offer but tags. */
+  const openMenu = (key: string, x: number, y: number) => {
+    const targets = targetsOf(key);
+    const files = filesIn(targets);
+    if (files.length === 0) return setTagging(targets);
+    const items = [
+      { label: "Edit tags", hint: "T", run: () => setTagging(targets) },
+      { label: "Add to playlist", hint: "A", run: () => setAdding(files) },
+    ];
+    setMenu({ x, y, items });
+  };
+  const openTagMenu = (tag: Tag, x: number, y: number) => {
+    const items = [
+      { label: "Rename or merge", run: () => setNaming({ tag }) },
+      { label: "Delete", run: () => void deleteTag(tag) },
+    ];
+    setMenu({ x, y, items });
+  };
+  const chosenFiles = filesIn(chosen);
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (editor || renaming || adding || naming || menu || viewed || locating) return;
     if (event.altKey) return;
     // These pages have their own buttons for everything.
-    if (playlistId !== null || showsMissing) return;
+    if (playlistId !== null || page) return;
     const key = event.key.toLowerCase();
     const ctrl = event.ctrlKey || event.metaKey;
     const tile = document.activeElement?.closest<HTMLElement>("[data-key]")?.dataset.key;
@@ -421,9 +480,9 @@ export default function App() {
     } else if (!ctrl && key === "f2") {
       startRename();
     } else if (!ctrl && key === "a") {
-      const videos = chosen.size > 0 ? chosenVideos : tile ? videosIn([tile]) : [];
-      if (videos.length === 0) return;
-      setAdding(videos);
+      const files = chosen.size > 0 ? chosenFiles : tile ? filesIn([tile]) : [];
+      if (files.length === 0) return;
+      setAdding(files);
     } else if (!ctrl && key === "t") {
       if (chosen.size > 0) setTagging([...chosen]);
       else if (tile) setTagging([tile]);
@@ -469,8 +528,10 @@ export default function App() {
           onPlaylist={openPlaylist}
           onNewPlaylist={() => setNaming({ playlist: null })}
           missing={missingCount}
-          showsMissing={showsMissing}
-          onMissing={openMissing}
+          page={page}
+          onMissing={() => openPage("missing")}
+          onManageTags={() => openPage("tags")}
+          onTagMenu={openTagMenu}
           onData={() => setLocating(true)}
         />
         <main>
@@ -485,6 +546,8 @@ export default function App() {
             ) : (
               <div className="empty" />
             )
+          ) : page === "tags" ? (
+            <TagsPage tags={tags} onRename={(tag) => setNaming({ tag })} onDelete={deleteTag} />
           ) : playlistId !== null ? (
             playlist && items ? (
               <PlaylistView
@@ -493,7 +556,7 @@ export default function App() {
                 items={items}
                 onPlay={play}
                 onReorder={(order) =>
-                  changePlaylist(async () => {
+                  change(async () => {
                     await api.reorderPlaylist(
                       playlistId,
                       order.map((item) => item.itemId),
@@ -502,7 +565,7 @@ export default function App() {
                   })
                 }
                 onRemove={(item) =>
-                  changePlaylist(async () => {
+                  change(async () => {
                     await api.removeFromPlaylist(item.itemId);
                     return `Removed ${item.name} from ${playlist.name}.`;
                   })
@@ -543,10 +606,10 @@ export default function App() {
                       <button title="Tag the selection (T)" onClick={() => setTagging([...chosen])}>
                         Edit tags
                       </button>
-                      {chosenVideos.length > 0 && (
+                      {chosenFiles.length > 0 && (
                         <button
-                          title="Add the selected videos to a playlist (A)"
-                          onClick={() => setAdding(chosenVideos)}
+                          title="Add the selected photos and videos to a playlist (A)"
+                          onClick={() => setAdding(chosenFiles)}
                         >
                           Add to playlist
                         </button>
@@ -656,7 +719,7 @@ export default function App() {
           tags={tagNames(viewed.tagIds)}
           paused={editor !== null || adding !== null}
           onTag={() => setTagging([photoKey(viewed.id)])}
-          onAdd={() => setAdding([viewed.id])}
+          onAdd={() => setAdding([viewed])}
           onShow={(photo) => {
             setViewing(photo);
             setViewerNotice(null);
@@ -684,28 +747,14 @@ export default function App() {
           }}
         />
       )}
-      {menu && (
-        <ContextMenu
-          x={menu.x}
-          y={menu.y}
-          items={[
-            { label: "Edit tags", hint: "T", run: () => tag(menu.key) },
-            {
-              label: "Add to playlist",
-              hint: "A",
-              run: () => setAdding(videosIn(targetsOf(menu.key))),
-            },
-          ]}
-          onClose={() => setMenu(null)}
-        />
-      )}
+      {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
       {adding && (
         <PlaylistPicker
-          videoIds={adding}
+          files={adding}
           playlists={playlists}
           dark={Boolean(viewed)}
-          onAdded={(name, count) => {
-            const text = `Added ${plural(count, "video")} to ${name}.`;
+          onAdded={(name) => {
+            const text = `Added ${countFiles(adding)} to ${name}.`;
             setAdding(null);
             setSelection(NOTHING);
             setError(null);
@@ -717,10 +766,25 @@ export default function App() {
           onClose={() => setAdding(null)}
         />
       )}
-      {naming && (
+      {naming && "tag" in naming && (
+        <NameDialog
+          title={`Rename the tag ${naming.tag.name}`}
+          name={naming.tag.name}
+          maxLength={60}
+          action="Rename"
+          onSave={async (name) => {
+            if (!(await renameTag(naming.tag, name))) return;
+            setNaming(null);
+            refresh();
+          }}
+          onClose={() => setNaming(null)}
+        />
+      )}
+      {naming && "playlist" in naming && (
         <NameDialog
           title={naming.playlist ? `Rename ${naming.playlist.name}` : "New playlist"}
           name={naming.playlist?.name ?? ""}
+          maxLength={80}
           action={naming.playlist ? "Rename" : "Create"}
           onSave={async (name) => {
             if (naming.playlist) await api.renamePlaylist(naming.playlist.id, name);
@@ -760,7 +824,7 @@ export default function App() {
 function describeTargets(keys: string[], allFolders: Folder[], allPhotos: Photo[]) {
   const wanted = toTargets(keys);
   const photoIds = new Set(wanted.photoIds);
-  // Deleting each id found leaves out repeats of the same video in a playlist.
+  // Deleting each id found leaves out repeats of the same file in a playlist.
   const photos = allPhotos.filter((photo) => photoIds.delete(photo.id));
   const folders = allFolders.filter((folder) => wanted.folderIds.includes(folder.id));
   const items = [...folders, ...photos];
