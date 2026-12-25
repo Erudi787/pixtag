@@ -941,3 +941,128 @@ fn videos_join_the_library_and_can_be_listed_alone() {
         assert!(red > 200 && green < 50 && blue < 50, "{red} {green} {blue}");
     }
 }
+
+/// Three files marked as videos, as their content does not matter here.
+fn with_videos() -> (Fixture, i64, [i64; 3]) {
+    let f = Fixture::new();
+    for (name, shade) in [
+        ("a.png", 10),
+        ("b.png", 20),
+        ("c.png", 30),
+        ("photo.png", 40),
+    ] {
+        f.photo(name, shade);
+    }
+    let (root, _) = f.start();
+    f.library
+        .conn()
+        .execute("UPDATE photos SET video = 1 WHERE name <> 'photo.png'", [])
+        .unwrap();
+    let ids = ["a.png", "b.png", "c.png"].map(|name| f.id_of(name));
+    (f, root, ids)
+}
+
+fn playing(f: &Fixture, playlist: i64) -> String {
+    let items = f.library.playlist_items(playlist).unwrap();
+    items.iter().map(|item| &item.video.name[..1]).collect()
+}
+
+#[test]
+fn playlists_keep_an_order_and_allow_repeats() {
+    let (f, _, [a, b, c]) = with_videos();
+    let list = f.library.create_playlist("  Road   trip ").unwrap();
+    let photo = f.id_of("photo.png");
+    assert_eq!(f.library.add_to_playlist(list, &[c, a, photo]).unwrap(), 2);
+    assert_eq!(f.library.add_to_playlist(list, &[a, b, a]).unwrap(), 3);
+    assert_eq!(playing(&f, list), "caaba");
+    assert_eq!(
+        f.library.playlists().unwrap(),
+        [crate::playlists::Playlist {
+            id: list,
+            name: "Road trip".into(),
+            count: 5,
+            missing: 0
+        }]
+    );
+
+    let ids = |list| -> Vec<i64> {
+        let items = f.library.playlist_items(list).unwrap();
+        items.iter().map(|item| item.item_id).collect()
+    };
+    // Only one of the same videos goes.
+    f.library.remove_from_playlist(ids(list)[1]).unwrap();
+    assert_eq!(playing(&f, list), "caba");
+    let mut reversed = ids(list);
+    reversed.reverse();
+    f.library.reorder_playlist(list, &reversed).unwrap();
+    assert_eq!(playing(&f, list), "abac");
+    // Items that are unknown, repeated or left out cause no harm.
+    let now = ids(list);
+    let order = [now[3], 9999, now[3], now[0]];
+    f.library.reorder_playlist(list, &order).unwrap();
+    assert_eq!(playing(&f, list), "cbaa");
+
+    f.library.delete_playlist(list).unwrap();
+    assert!(f.library.playlists().unwrap().is_empty());
+    assert!(f.library.playlist_items(list).unwrap().is_empty());
+    assert!(f.library.add_to_playlist(list, &[a]).is_err());
+    assert_eq!(f.names().len(), 4);
+}
+
+#[test]
+fn playlist_names_are_unique_whatever_their_case() {
+    let (f, _, _) = with_videos();
+    let list = f.library.create_playlist("Été").unwrap();
+    f.library.create_playlist("Other").unwrap();
+    assert!(f.library.create_playlist("été").is_err());
+    assert!(f.library.create_playlist("  ").is_err());
+    assert!(f.library.create_playlist(&"x".repeat(81)).is_err());
+    assert!(f.library.rename_playlist(list, "OTHER").is_err());
+    f.library.rename_playlist(list, "ÉTÉ").unwrap();
+    assert_eq!(f.library.playlists().unwrap()[1].name, "ÉTÉ");
+}
+
+#[test]
+fn playlists_survive_renames_and_keep_the_place_of_missing_videos() {
+    let (f, root, [a, b, c]) = with_videos();
+    let list = f.library.create_playlist("Trip").unwrap();
+    f.library.add_to_playlist(list, &[a, b, c]).unwrap();
+
+    fs::rename(f.root.join("a.png"), f.root.join("z.png")).unwrap();
+    let away = f.root.parent().unwrap().join("b.png");
+    fs::rename(f.root.join("b.png"), &away).unwrap();
+    f.scan(root);
+    assert_eq!(playing(&f, list), "zc");
+    let playlists = f.library.playlists().unwrap();
+    assert_eq!((playlists[0].count, playlists[0].missing), (2, 1));
+
+    // The missing one stays in the middle while the others trade places.
+    let items = f.library.playlist_items(list).unwrap();
+    f.library
+        .reorder_playlist(list, &[items[1].item_id, items[0].item_id])
+        .unwrap();
+    fs::rename(&away, f.root.join("b.png")).unwrap();
+    f.scan(root);
+    assert_eq!(playing(&f, list), "cbz");
+
+    f.library.remove_root(root).unwrap();
+    assert_eq!(playing(&f, list), "");
+    let root = f.library.add_root(&f.root).unwrap();
+    f.scan(root);
+    assert_eq!(playing(&f, list), "cbz");
+}
+
+#[test]
+fn videos_remember_where_they_were_left() {
+    let (f, _, [a, _, _]) = with_videos();
+    let photo = f.id_of("photo.png");
+    let left = |id| {
+        let photos = f.library.photos(&Query::default()).unwrap();
+        photos.iter().find(|p| p.id == id).unwrap().resume_ms
+    };
+    f.library.set_resume(a, Some(61_500)).unwrap();
+    f.library.set_resume(photo, Some(5)).unwrap();
+    assert_eq!((left(a), left(photo)), (Some(61_500), None));
+    f.library.set_resume(a, None).unwrap();
+    assert_eq!(left(a), None);
+}

@@ -24,7 +24,8 @@ interface Props {
   /** Names of the given tags. */
   tagNames: (ids: number[]) => string[];
   onSelect: (selection: Selection) => void;
-  onTag: (key: string) => void;
+  /** Opens what a right-click offers for a tile. */
+  onMenu: (key: string, x: number, y: number) => void;
   onOpenFolder: (id: number) => void;
   onOpenPhoto: (photo: Photo) => void;
   /** A photo to scroll to and focus, such as the last one viewed. */
@@ -33,7 +34,7 @@ interface Props {
 
 /** Shows folders, then photos, rendering only the rows near the visible area. */
 export function PhotoGrid(props: Props) {
-  const { folders, photos, selection, tagNames, onSelect, onTag } = props;
+  const { folders, photos, selection, tagNames, onSelect, onMenu } = props;
   const { onOpenFolder, onOpenPhoto, reveal } = props;
   const scroller = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
@@ -80,7 +81,7 @@ export function PhotoGrid(props: Props) {
       tags: tagNames((folder ?? photo).tagIds),
       selected: selection.has(key),
       onToggle: (range: boolean) => toggle(index, range),
-      onTag: () => onTag(key),
+      onMenu: (x: number, y: number) => onMenu(key, x, y),
     };
     /** Opens the tile, unless the click is meant to select it. */
     const click = (open: () => void) => (event: MouseEvent) => {
@@ -163,12 +164,12 @@ interface TileProps {
   tags: string[];
   selected: boolean;
   onToggle: (range: boolean) => void;
-  onTag: () => void;
+  onMenu: (x: number, y: number) => void;
   children: ReactNode;
 }
 
 /** What photo and folder tiles share: selecting them, and their tags. */
-function Tile({ id, name, tags, selected, onToggle, onTag, children }: TileProps) {
+function Tile({ id, name, tags, selected, onToggle, onMenu, children }: TileProps) {
   return (
     <div
       role="listitem"
@@ -177,7 +178,7 @@ function Tile({ id, name, tags, selected, onToggle, onTag, children }: TileProps
       data-selected={selected || undefined}
       onContextMenu={(event) => {
         event.preventDefault();
-        onTag();
+        onMenu(event.clientX, event.clientY);
       }}
     >
       {children}

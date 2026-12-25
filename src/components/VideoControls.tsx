@@ -1,5 +1,6 @@
-import { useEffect, useReducer } from "react";
+import { useEffect, useReducer, type MouseEvent } from "react";
 import { formatDuration } from "../folders";
+import type { Loop } from "../queue";
 import { VR_MODES, type Look } from "../vr";
 import { SeekBar } from "./SeekBar";
 
@@ -19,7 +20,14 @@ const EVENTS = [
   "volumechange",
 ];
 
+const LOOPS: Record<Loop, string> = {
+  off: "Loop is off",
+  all: "Looping the playlist",
+  one: "Looping this video",
+};
+
 interface Props {
+  onClick: (event: MouseEvent) => void;
   video: HTMLVideoElement;
   speed: number;
   onSpeed: (speed: number) => void;
@@ -32,6 +40,14 @@ interface Props {
   look: Look;
   onVr: () => void;
   onVrMode: (mode: string) => void;
+  loop: Loop;
+  onLoop: () => void;
+  /** Whether a playlist is shuffled, or null outside playlists. */
+  shuffled: boolean | null;
+  onShuffle: () => void;
+  /** Whether the next video plays by itself, or null in playlists, where it always does. */
+  autoplay: boolean | null;
+  onAutoplay: () => void;
   /** Called after using a control with the mouse, to give the keyboard back to the viewer. */
   onDone: () => void;
 }
@@ -40,6 +56,7 @@ interface Props {
 export function VideoControls(props: Props) {
   const { video, speed, onSpeed, seekStep, onSeekStep, vrMode, look, onVr, onVrMode, onDone } =
     props;
+  const { loop, onLoop, shuffled, onShuffle, autoplay, onAutoplay } = props;
   // The video element holds the state; this only draws it again when it changes.
   const [, redraw] = useReducer((count: number) => count + 1, 0);
   useEffect(() => {
@@ -54,7 +71,7 @@ export function VideoControls(props: Props) {
   const position = `${time(video.currentTime)} / ${time(duration)}`;
 
   return (
-    <div className="video-controls">
+    <div className="video-controls" onClick={props.onClick}>
       <button
         aria-label={video.paused ? "Play" : "Pause"}
         title={video.paused ? "Play (Space)" : "Pause (Space)"}
@@ -94,8 +111,44 @@ export function VideoControls(props: Props) {
         onChange={(event) => setVolume(video, Number(event.target.value))}
         onPointerUp={onDone}
       />
+      {autoplay !== null && (
+        <button
+          className="text-button"
+          aria-pressed={autoplay}
+          title="Play the next video when this one ends"
+          onClick={onAutoplay}
+        >
+          Autoplay
+        </button>
+      )}
+      {shuffled !== null && (
+        <button
+          aria-pressed={shuffled}
+          aria-label="Shuffle"
+          title="Shuffle (S)"
+          onClick={onShuffle}
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path className="line" d="M1 4.5h2.5l6 7H14M1 11.5h2.5l1.8-2M7.8 6.5l1.7-2H14" />
+            <path className="line" d="m12 2.5 2 2-2 2M12 9.5l2 2-2 2" />
+          </svg>
+        </button>
+      )}
       <button
-        className="vr-button"
+        className="loop"
+        aria-pressed={loop !== "off"}
+        aria-label={LOOPS[loop]}
+        title={`${LOOPS[loop]} (R)`}
+        onClick={onLoop}
+      >
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path className="line" d="M2 7.5V6.5a2 2 0 0 1 2-2h9M14 8.5v1a2 2 0 0 1-2 2H3" />
+          <path className="line" d="m11.5 2.5 2 2-2 2M4.5 9.5l-2 2 2 2" />
+        </svg>
+        {loop === "one" && <span aria-hidden="true">1</span>}
+      </button>
+      <button
+        className="text-button vr-button"
         aria-pressed={vrMode !== null}
         title={vrMode === null ? "Unwrap as a VR video (V)" : "Show the video as it is (V)"}
         onClick={onVr}

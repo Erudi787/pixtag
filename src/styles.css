@@ -165,7 +165,8 @@ button:disabled {
   border-top: 1px solid var(--line);
 }
 
-.tag-filter-head {
+.tag-filter-head,
+.section-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -173,13 +174,15 @@ button:disabled {
   padding: 0 4px 0 10px;
 }
 
-.tag-filter h2 {
+.tag-filter h2,
+.section-head h2 {
   color: var(--muted);
   font-size: 12px;
   font-weight: 600;
 }
 
-.tag-filter-head button {
+.tag-filter-head button,
+.section-head button {
   padding: 2px 8px;
   color: var(--muted);
   font-size: 12px;
@@ -192,6 +195,30 @@ button:disabled {
 
 .tag-filter ul {
   overflow-y: auto;
+}
+
+.section-head button:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+
+.sidebar-section {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 60px;
+  max-height: 35%;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.sidebar-section ul {
+  overflow-y: auto;
+}
+
+.playlist-row {
+  padding-left: 6px;
 }
 
 .tag-row {
@@ -779,7 +806,7 @@ progress {
   border-color: var(--error);
 }
 
-.rename-list {
+.reorder-list {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -788,14 +815,14 @@ progress {
   user-select: none;
 }
 
-.rename-list ol {
+.reorder-list ol {
   position: relative;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.rename-list li {
+.reorder-list li {
   position: absolute;
   inset: 0 0 auto;
   display: flex;
@@ -805,11 +832,19 @@ progress {
   cursor: grab;
 }
 
-.rename-list li:hover {
+.reorder-list[data-by-grip] li {
+  cursor: default;
+}
+
+.reorder-list[data-by-grip] .grip {
+  cursor: grab;
+}
+
+.reorder-list li:hover {
   background: var(--hover);
 }
 
-.rename-list li[data-dragging] {
+.reorder-list li[data-dragging] {
   z-index: 1;
   background: var(--selected);
   cursor: grabbing;
@@ -830,7 +865,7 @@ progress {
   stroke-width: 2.5;
 }
 
-.rename-list img,
+.reorder-list img,
 .no-image {
   flex: none;
   width: 38px;
@@ -887,6 +922,133 @@ progress {
   padding: 4px 10px;
   color: var(--text);
   text-decoration: underline;
+}
+
+.playlist {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.playlist .reorder-list {
+  margin: 0;
+  padding: 8px;
+  border: 0;
+  border-radius: 0;
+}
+
+.playlist .reorder-list li {
+  gap: 0;
+  border-radius: 6px;
+}
+
+.playlist-note {
+  padding: 8px 16px;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+}
+
+.header-actions .primary,
+.header-actions .primary:hover {
+  margin-left: 4px;
+}
+
+.play-row {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  height: 100%;
+  padding: 0 8px;
+  text-align: left;
+}
+
+.play-row .number {
+  flex: none;
+  width: 28px;
+  color: var(--muted);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.reorder-list .play-row :is(img, .no-image) {
+  width: 78px;
+  height: 46px;
+}
+
+.play-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.play-name span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.play-name span + span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.remove-row {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  color: var(--muted);
+}
+
+.remove-row:hover {
+  color: var(--text);
+  background: var(--selected);
+}
+
+.choices {
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+.choices li {
+  gap: 12px;
+}
+
+.choices li span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The pointer moves the mark here, so only one row stands out. */
+.choices li:hover:not([aria-selected="true"]) {
+  background: none;
+}
+
+.menu {
+  position: fixed;
+  z-index: 10;
+  display: grid;
+  min-width: 180px;
+  padding: 4px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 25%);
+}
+
+.menu button {
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 6px 10px;
+}
+
+.menu button:focus {
+  background: var(--hover);
+  outline: none;
 }
 
 /* Viewer. Always dark, so nothing on screen outshines the photo. */
@@ -955,6 +1117,7 @@ progress {
 }
 
 .viewer-body {
+  position: relative;
   flex: 1;
   display: flex;
   min-height: 0;
@@ -1051,7 +1214,7 @@ progress {
   background: var(--hover);
 }
 
-.video-controls .vr-button {
+.video-controls .text-button {
   width: auto;
   padding: 0 8px;
 }
@@ -1154,7 +1317,8 @@ progress {
 
 /* The keyboard and the mute button still set the volume. */
 @media (width < 760px) {
-  .volume {
+  .volume,
+  .position span {
     display: none;
   }
 }
@@ -1217,6 +1381,10 @@ progress {
   padding-top: 62px;
 }
 
+.viewer[data-fullscreen] .queue {
+  padding-bottom: 54px;
+}
+
 .viewer[data-idle] {
   cursor: none;
 }
@@ -1252,4 +1420,107 @@ progress {
 .info-error {
   margin-bottom: 14px;
   color: var(--error);
+}
+
+.info.queue {
+  padding: 12px 6px;
+}
+
+.queue h3 {
+  margin: 0 8px 8px;
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.queue ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.queue li {
+  scroll-margin: 60px;
+}
+
+.queue button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 5px 8px;
+  text-align: left;
+}
+
+.queue button:hover {
+  background: var(--hover);
+}
+
+.queue button[aria-current] {
+  background: var(--selected);
+}
+
+.queue :is(img, .no-image) {
+  flex: none;
+  width: 56px;
+  height: 34px;
+  background: var(--panel);
+  border-radius: 3px;
+  object-fit: cover;
+}
+
+.queue-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.loop {
+  position: relative;
+}
+
+.loop span {
+  position: absolute;
+  right: 3px;
+  bottom: 1px;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.toast {
+  position: absolute;
+  bottom: 16px;
+  left: 16px;
+  z-index: 1;
+  padding: 8px 14px;
+  background: rgb(0 0 0 / 80%);
+  border-radius: 6px;
+  animation: toast 7s forwards;
+}
+
+.viewer[data-fullscreen] .toast {
+  bottom: 62px;
+}
+
+.toast button {
+  margin-left: 12px;
+  text-decoration: underline;
+}
+
+.toast:is(:hover, :focus-within) {
+  animation-play-state: paused;
+}
+
+@keyframes toast {
+  90% {
+    opacity: 1;
+    visibility: visible;
+  }
+
+  to {
+    opacity: 0;
+    visibility: hidden;
+  }
 }

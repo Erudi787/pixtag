@@ -1,26 +1,14 @@
-import {
-  useEffect,
-  useEffectEvent,
-  useId,
-  useImperativeHandle,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-  type Ref,
-} from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { useVirtualizer } from "@tanstack/react-virtual";
 import { api, type Photo, type Rename, type Renamed, type RenameProblem } from "../api";
 import { countFiles, plural } from "../folders";
 import { isMarkedVr } from "../vr";
 import { DEFAULT_RULE, newNames, parseStart, type Rule } from "../rename";
+import { ReorderList, type ListControl } from "./ReorderList";
 
 const ROW = 48;
 /** Wait for a pause in typing before checking names against the folder. */
 const CHECK_MS = 150;
-/** Dragging this close to the edge of the list scrolls it. */
-const EDGE = 40;
 
 const MODES = { replace: "Replace", prefix: "Prefix", suffix: "Suffix", insert: "Insert" };
 const COUNTERS = { number: "1, 2, 3", lower: "a, b, c", upper: "A, B, C", none: "None" };
@@ -113,7 +101,7 @@ export function RenameDialog({ photos, folder, skipped, onRename, onUndo, onClos
   }
 
   const firstProblem = order.findIndex((photo) => problems.has(photo.id));
-  const list = useRef<{ show: (index: number) => void }>(null);
+  const list = useRef<ListControl>(null);
 
   return (
     <dialog
@@ -216,13 +204,37 @@ export function RenameDialog({ photos, folder, skipped, onRename, onUndo, onClos
         {beyondZ && (
           <p className="hint">After z comes aa, which sorts by name right after a, not after z.</p>
         )}
-        <RenameList
-          photos={order}
-          names={renames.map((rename) => rename.name)}
-          problems={problems}
+        <ReorderList
+          items={order}
+          idOf={(photo) => photo.id}
+          nameOf={(photo) => photo.name}
+          label="New names"
+          rowHeight={ROW}
           onReorder={setOrder}
           control={list}
-        />
+        >
+          {(photo, index) => {
+            const { name } = renames[index];
+            const problem = problems.get(photo.id);
+            return (
+              <>
+                {photo.thumb ? (
+                  <img src={convertFileSrc(photo.thumb)} alt="" draggable={false} />
+                ) : (
+                  <span className="no-image" />
+                )}
+                <span className="old-name" title={photo.name}>
+                  {photo.name}
+                </span>
+                <span aria-hidden="true">→</span>
+                <span className="new-name" data-problem={problem && true} title={name}>
+                  <span>{name}</span>
+                  {problem && <span>{problem}</span>}
+                </span>
+              </>
+            );
+          }}
+        </ReorderList>
         <p
           className="rename-state"
           role="status"
@@ -293,125 +305,5 @@ function Select<T extends string>(props: {
         </option>
       ))}
     </select>
-  );
-}
-
-interface ListProps {
-  photos: Photo[];
-  names: string[];
-  problems: Map<number, string>;
-  onReorder: (photos: Photo[]) => void;
-  control: Ref<{ show: (index: number) => void }>;
-}
-
-/** Old and new names, in an order that can be changed by dragging. */
-function RenameList({ photos, names, problems, onReorder, control }: ListProps) {
-  const scroller = useRef<HTMLDivElement>(null);
-  const [dragging, setDragging] = useState<number | null>(null);
-  const pointer = useRef(0);
-  const virtualizer = useVirtualizer({
-    count: photos.length,
-    getScrollElement: () => scroller.current,
-    estimateSize: () => ROW,
-    overscan: 5,
-    getItemKey: (index) => photos[index].id,
-  });
-  useImperativeHandle(control, () => ({
-    show: (index) => virtualizer.scrollToIndex(index, { align: "center" }),
-  }));
-
-  const move = (from: number, to: number) => {
-    if (from === to || to < 0 || to >= photos.length) return;
-    const next = [...photos];
-    next.splice(to, 0, ...next.splice(from, 1));
-    onReorder(next);
-  };
-
-  /** Moves the dragged photo to the row under the pointer. */
-  const follow = useEffectEvent(() => {
-    const element = scroller.current!;
-    const box = element.getBoundingClientRect();
-    const past = Math.min(0, pointer.current - box.top - EDGE);
-    const beyond = Math.max(0, pointer.current - box.bottom + EDGE);
-    element.scrollTop += (past + beyond) / 3;
-    const y = Math.min(Math.max(pointer.current, box.top), box.bottom - 1) - box.top;
-    const row = Math.floor((y + element.scrollTop) / ROW);
-    const from = photos.findIndex((photo) => photo.id === dragging);
-    move(from, Math.min(row, photos.length - 1));
-  });
-  useEffect(() => {
-    if (dragging === null) return;
-    let frame = requestAnimationFrame(function step() {
-      follow();
-      frame = requestAnimationFrame(step);
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [dragging]);
-
-  return (
-    <div
-      className="rename-list"
-      ref={scroller}
-      tabIndex={0}
-      aria-label="New names"
-      onPointerMove={(event) => {
-        pointer.current = event.clientY;
-      }}
-      onLostPointerCapture={() => setDragging(null)}
-    >
-      <ol style={{ height: virtualizer.getTotalSize() }}>
-        {virtualizer.getVirtualItems().map(({ key, index, start }) => {
-          const photo = photos[index];
-          const problem = problems.get(photo.id);
-          return (
-            <li
-              key={key}
-              data-id={photo.id}
-              data-dragging={dragging === photo.id || undefined}
-              aria-posinset={index + 1}
-              aria-setsize={photos.length}
-              style={{ height: ROW, transform: `translateY(${start}px)` }}
-              onPointerDown={(event) => {
-                if (event.button !== 0) return;
-                pointer.current = event.clientY;
-                setDragging(photo.id);
-                scroller.current!.setPointerCapture(event.pointerId);
-              }}
-            >
-              <button
-                type="button"
-                className="grip"
-                aria-label={`Move ${photo.name}`}
-                title="Drag, or press Up and Down"
-                onKeyDown={(event) => {
-                  const step = { ArrowUp: -1, ArrowDown: 1 }[event.key];
-                  if (!step) return;
-                  event.preventDefault();
-                  move(index, index + step);
-                  virtualizer.scrollToIndex(Math.max(0, index + step));
-                }}
-              >
-                <svg viewBox="0 0 10 16" aria-hidden="true">
-                  <path d="M3 3h.01M7 3h.01M3 8h.01M7 8h.01M3 13h.01M7 13h.01" />
-                </svg>
-              </button>
-              {photo.thumb ? (
-                <img src={convertFileSrc(photo.thumb)} alt="" draggable={false} />
-              ) : (
-                <span className="no-image" />
-              )}
-              <span className="old-name" title={photo.name}>
-                {photo.name}
-              </span>
-              <span aria-hidden="true">→</span>
-              <span className="new-name" data-problem={problem && true} title={names[index]}>
-                <span>{names[index]}</span>
-                {problem && <span>{problem}</span>}
-              </span>
-            </li>
-          );
-        })}
-      </ol>
-    </div>
   );
 }

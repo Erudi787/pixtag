@@ -1,6 +1,7 @@
 import {
   useEffect,
   useEffectEvent,
+  useMemo,
   useRef,
   useState,
   type MouseEvent,
@@ -10,6 +11,11 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, type Photo } from "../api";
 import { InfoPanel } from "./InfoPanel";
+import { QueuePanel } from "./QueuePanel";
+import { formatDuration } from "../folders";
+import { arrange, shuffledKeys, type Loop } from "../queue";
+import { canResume, forget, remember, resumeTime } from "../resume";
+import { entryKey } from "../selection";
 import { AHEAD, guessMode, isMarkedVr, keepInView, VR_MODES, withZoom, type Look } from "../vr";
 import {
   SEEK_STEPS,
@@ -30,6 +36,7 @@ const ZOOM_STEP = 1.25;
 const LONG_SEEK = 30;
 const SEEK_KEY = "seekSeconds";
 const VOLUME_KEY = "volume";
+const AUTOPLAY_KEY = "autoplay";
 /** Moving the pointer less than this is a click, not a drag. */
 const CLICK_PIXELS = 4;
 /** Screen pixels per photo pixel. */
@@ -48,19 +55,37 @@ interface View {
 }
 
 interface Props {
-  photos: Photo[];
-  index: number;
+  /** The open folder's photos and videos, or the playlist's videos. */
+  listed: Photo[];
+  photo: Photo;
+  /** The playlist that is playing, if any, and how it was started. */
+  playlist: {
+    name: string;
+    shuffled: boolean;
+    /** Whether to pass a first video that cannot play, rather than show it. */
+    skip: boolean;
+  } | null;
+  /** Something to tell in passing. */
+  notice: string | null;
   /** Names of the photo's tags. */
   tags: string[];
   /** Leaves the keyboard to a dialog in front. */
   paused: boolean;
   onTag: () => void;
+  /** Offers to add the video to a playlist. */
+  onAdd: () => void;
   onShow: (photo: Photo) => void;
   onClose: () => void;
 }
 
-export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: Props) {
-  const photo = photos[index];
+export function Viewer(props: Props) {
+  const { listed, photo, playlist, notice, tags, paused, onTag, onAdd, onShow, onClose } = props;
+  /** Keys in the order to play a shuffled playlist. */
+  const [order, setOrder] = useState(() =>
+    playlist?.shuffled ? shuffledKeys(listed, photo) : null,
+  );
+  const photos = useMemo(() => arrange(listed, order), [listed, order]);
+  const index = photos.indexOf(photo);
   const root = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const [stageSize, setStageSize] = useState<Size>({ width: 0, height: 0 });
@@ -68,7 +93,9 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
   const [sizes, setSizes] = useState<Record<string, Size>>({});
   /** Null means fitted to the window. */
   const [view, setView] = useState<View | null>(null);
-  const [center, setCenter] = useState(index);
+  /** Key of the photo that was reached, and not just passed. */
+  const [settled, setSettled] = useState(entryKey(photo));
+  const center = photos.findIndex((other) => entryKey(other) === settled);
   /** The video being shown, once it is on the page. */
   const [video, setVideo] = useState<HTMLVideoElement | null>(null);
   const [speed, setSpeed] = useState(1);
@@ -78,10 +105,22 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
   const [vrChoices, setVrChoices] = useState<Record<string, { on: boolean; mode: string }>>({});
   /** Where to look in a VR video. */
   const [look, setLook] = useState<Look>(AHEAD);
-  const [info, setInfo] = useState(false);
+  const [loop, setLoop] = useState<Loop>("off");
+  /** Whether to go on to the next video outside playlists. */
+  const [autoplay, setAutoplay] = useState(() => localStorage.getItem(AUTOPLAY_KEY) === "on");
+  /** Whether what is shown was reached without the user choosing it. */
+  const automatic = useRef(playlist?.skip ?? false);
+  /** Whether to start the video at the beginning, wherever it was left. */
+  const fromStart = useRef(false);
+  /** How many videos in a row could not play. */
+  const skipped = useRef(0);
+  /** The video that continued where it was left, and at how many seconds. */
+  const [resumed, setResumed] = useState<{ key: string; at: number } | null>(null);
+  const [panel, setPanel] = useState<"info" | "queue" | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
   const [idle, setIdle] = useState(false);
 
+  const current = entryKey(photo);
   useEffect(() => root.current?.focus(), []);
 
   useEffect(() => {
@@ -94,9 +133,9 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
   }, []);
 
   useEffect(() => {
-    const timer = setTimeout(() => setCenter(index), SETTLE_MS);
+    const timer = setTimeout(() => setSettled(current), SETTLE_MS);
     return () => clearTimeout(timer);
-  }, [index]);
+  }, [current]);
 
   // Fullscreen belongs to the viewer, so leaving the viewer ends it.
   useEffect(() => {
@@ -143,8 +182,35 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
     return () => video.removeEventListener("volumechange", save);
   }, [video]);
 
+  useEffect(() => {
+    if (video) video.loop = loop === "one";
+  }, [video, loop]);
+
+  /** Continues a video where it was left. Returns what to do once it is left again. */
+  const continueVideo = useEffectEvent((video: HTMLVideoElement) => {
+    const from = fromStart.current ? null : resumeTime(photo);
+    const start = () => {
+      if (from === null || !canResume(video, from)) return;
+      video.currentTime = from;
+      setResumed({ key: current, at: from });
+    };
+    const leave = () => remember(photo, video);
+    if (video.readyState >= HTMLMediaElement.HAVE_METADATA) start();
+    else video.addEventListener("loadedmetadata", start);
+    video.addEventListener("pause", leave);
+    // The window waits for this before it closes.
+    const closing = getCurrentWindow().onCloseRequested(leave);
+    return () => {
+      video.removeEventListener("loadedmetadata", start);
+      video.removeEventListener("pause", leave);
+      void closing.then((stop) => stop());
+      void leave();
+    };
+  });
+  useEffect(() => (video ? continueVideo(video) : undefined), [video]);
+
   const size: Size | null =
-    sizes[slideKey(photo)] ??
+    sizes[fileKey(photo)] ??
     (photo.width && photo.height ? { width: photo.width, height: photo.height } : null);
   /** The scale at which one photo pixel is one screen pixel. */
   const actual = 1 / window.devicePixelRatio;
@@ -171,7 +237,7 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
   const shown = zoomed ?? { scale: fit, x: 0, y: 0 };
 
   const vrChoice =
-    vrChoices[slideKey(photo)] ??
+    vrChoices[fileKey(photo)] ??
     (size && isMarkedVr(photo.name) ? { on: true, mode: guessMode(photo.name, size) } : null);
   const vr = video && vrChoice?.on ? VR_MODES[vrChoice.mode] : null;
   const aspect = stageSize.width / (stageSize.height || 1);
@@ -181,7 +247,7 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
     setLook(AHEAD);
   };
   const chooseVr = (on: boolean, mode: string) => {
-    setVrChoices({ ...vrChoices, [slideKey(photo)]: { on, mode } });
+    setVrChoices({ ...vrChoices, [fileKey(photo)]: { on, mode } });
     resetView();
   };
   const toggleVr = () => {
@@ -208,12 +274,46 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
   const toggleZoom = (x = 0, y = 0) =>
     isZoomed ? resetView() : zoom(() => (vr ? 2 : closeUp), x, y);
 
-  const show = (target: number) => {
+  const show = (target: number, byItself = false) => {
     const next = photos[clamp(target, 0, photos.length - 1)];
     if (next === photo) return;
+    automatic.current = byItself;
+    if (!byItself) skipped.current = 0;
+    // The same video again would otherwise continue where it is now.
+    fromStart.current = byItself || next.id === photo.id;
     resetView();
     onShow(next);
   };
+  /** The place before or after another, going around in a loop, or null at an end. */
+  const beside = (from: number, direction: 1 | -1) => {
+    const to = from + direction;
+    if (photos[to]) return to;
+    return loop === "all" && photos.length > 1 ? (to < 0 ? photos.length - 1 : 0) : null;
+  };
+  const step = (direction: 1 | -1) => show(beside(index, direction) ?? index);
+
+  /** Goes on to the next video, passing photos. */
+  const advance = () => {
+    let next = beside(index, 1);
+    while (next !== null && next !== index && !photos[next].video) next = beside(next, 1);
+    if (next !== null && next !== index) return show(next, true);
+    // The only video, in a loop.
+    if (loop === "all" && video) {
+      video.currentTime = 0;
+      void video.play().catch(() => {});
+    }
+  };
+  const onEnded = () => (playlist || autoplay) && advance();
+  const onFail = () => {
+    // Stops once nothing in the list could play.
+    if (!automatic.current || ++skipped.current >= photos.length) return;
+    advance();
+  };
+
+  const cycleLoop = () =>
+    setLoop(loop === "one" ? "off" : loop === "off" && playlist ? "all" : "one");
+  const toggleShuffle = () => setOrder(order ? null : shuffledKeys(listed, photo));
+  const togglePanel = (which: "info" | "queue") => setPanel(panel === which ? null : which);
 
   const fromCenter = (event: { clientX: number; clientY: number }) => {
     const box = stage.current!.getBoundingClientRect();
@@ -238,7 +338,7 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
     const arrow = (direction: 1 | -1) => {
       // There is nothing to seek in a video that cannot play.
       const failed = photo.video && !video && index === center;
-      if (!photo.video || failed) return show(index + direction);
+      if (!photo.video || failed) return step(direction);
       // Holding the key to pass photos stops at a video, rather than winding it.
       if (video && pressedOn.current === slideKey(photo)) skip(video, direction * seekStep);
     };
@@ -262,8 +362,8 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
       ...videoActions,
       ArrowLeft: () => arrow(-1),
       ArrowRight: () => arrow(1),
-      p: () => show(index - 1),
-      n: () => show(index + 1),
+      p: () => step(-1),
+      n: () => step(1),
       Home: () => show(0),
       End: () => show(photos.length - 1),
       "+": () => zoom((s) => s * ZOOM_STEP),
@@ -271,7 +371,12 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
       "-": () => zoom((s) => s / ZOOM_STEP),
       "0": resetView,
       "1": () => (vr ? resetView() : zoom(() => actual)),
-      i: () => setInfo(!info),
+      i: () => togglePanel("info"),
+      ...(photo.video && { a: onAdd, r: () => !event.repeat && cycleLoop() }),
+      ...(playlist && {
+        q: () => togglePanel("queue"),
+        s: () => !event.repeat && toggleShuffle(),
+      }),
       t: onTag,
       f: () => !event.repeat && setFullscreen(!fullscreen),
       F11: () => !event.repeat && setFullscreen(!fullscreen),
@@ -342,7 +447,16 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
   };
 
   // The neighbours are loaded too, so stepping through photos is instant.
-  const slides = [...new Set([center - 1, center, center + 1, index])].filter((i) => photos[i]);
+  // The shown one goes first, as moving a video on the page would pause it.
+  const slides = [...new Set([index, center - 1, center, center + 1])].filter((i) => photos[i]);
+  const before = beside(index, -1);
+  const after = beside(index, 1);
+
+  /** After a click on a button, Space should pause the video, not press it again. */
+  const takeKeysBack = (event: MouseEvent) => {
+    const clicked = event.detail > 0 && (event.target as Element).closest("button");
+    if (clicked) root.current?.focus();
+  };
 
   return (
     <div
@@ -355,10 +469,11 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
       aria-label={photo.name}
       tabIndex={-1}
     >
-      <div className="viewer-bar">
+      <div className="viewer-bar" onClick={takeKeysBack}>
         <button onClick={onClose}>Back</button>
         <h2 title={photo.path}>{photo.name}</h2>
-        <span className="position">
+        <span className="position" title={playlist?.name}>
+          {playlist && <span>{playlist.name}: </span>}
           {(index + 1).toLocaleString()} of {photos.length.toLocaleString()}
         </span>
         <span className="zoom">
@@ -386,7 +501,25 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
         <button title={tags.join(", ") || "Add tags (T)"} onClick={onTag}>
           Tags{tags.length > 0 && ` (${tags.length})`}
         </button>
-        <button aria-pressed={info} title="Info (I)" onClick={() => setInfo(!info)}>
+        {photo.video && (
+          <button title="Add to a playlist (A)" onClick={onAdd}>
+            + Playlist
+          </button>
+        )}
+        {playlist && (
+          <button
+            aria-pressed={panel === "queue"}
+            title="What plays next (Q)"
+            onClick={() => togglePanel("queue")}
+          >
+            Queue
+          </button>
+        )}
+        <button
+          aria-pressed={panel === "info"}
+          title="Info (I)"
+          onClick={() => togglePanel("info")}
+        >
           Info
         </button>
         <button
@@ -420,7 +553,12 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
               size={i === index ? size : null}
               view={shown}
               onVideo={setVideo}
-              onSize={(loaded) => setSizes((s) => ({ ...s, [slideKey(photos[i])]: loaded }))}
+              onSize={(loaded) => {
+                skipped.current = 0;
+                setSizes((s) => ({ ...s, [fileKey(photos[i])]: loaded }));
+              }}
+              onEnded={onEnded}
+              onFail={onFail}
             />
           ))}
           {vr && (
@@ -432,15 +570,49 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
               height={stageSize.height}
             />
           )}
-          {index > 0 && <Step label="Previous (P)" side="left" onClick={() => show(index - 1)} />}
-          {index < photos.length - 1 && (
-            <Step label="Next (N)" side="right" onClick={() => show(index + 1)} />
+          {before !== null && (
+            <Step label="Previous (P)" side="left" onClick={() => show(before)} />
           )}
+          {after !== null && <Step label="Next (N)" side="right" onClick={() => show(after)} />}
         </div>
-        {info && <InfoPanel photo={photo} size={size} tags={tags} />}
+        {panel === "info" && <InfoPanel photo={photo} size={size} tags={tags} />}
+        {panel === "queue" && playlist && (
+          <QueuePanel
+            name={playlist.name}
+            items={photos}
+            index={index}
+            onShow={(target) => {
+              show(target);
+              root.current?.focus();
+            }}
+          />
+        )}
+        {notice ? (
+          <p className="toast" role="status" key={notice}>
+            {notice}
+          </p>
+        ) : (
+          resumed?.key === current &&
+          video && (
+            <p className="toast" role="status" key={`${resumed.key} ${resumed.at}`}>
+              Continued at {formatDuration(resumed.at * 1000)}
+              <button
+                onClick={() => {
+                  video.currentTime = 0;
+                  void forget(photo);
+                  setResumed(null);
+                  root.current?.focus();
+                }}
+              >
+                Start over
+              </button>
+            </p>
+          )
+        )}
       </div>
       {video && (
         <VideoControls
+          onClick={takeKeysBack}
           video={video}
           speed={speed}
           onSpeed={setSpeed}
@@ -453,6 +625,15 @@ export function Viewer({ photos, index, tags, paused, onTag, onShow, onClose }: 
           look={look}
           onVr={toggleVr}
           onVrMode={(mode) => chooseVr(true, mode)}
+          loop={loop}
+          onLoop={cycleLoop}
+          shuffled={playlist && order !== null}
+          onShuffle={toggleShuffle}
+          autoplay={playlist ? null : autoplay}
+          onAutoplay={() => {
+            setAutoplay(!autoplay);
+            localStorage.setItem(AUTOPLAY_KEY, autoplay ? "off" : "on");
+          }}
           onDone={() => root.current?.focus()}
         />
       )}
@@ -470,10 +651,19 @@ interface SlideProps {
   onSize: (size: Size) => void;
   /** Receives the video while it is on the page. */
   onVideo: (video: HTMLVideoElement | null) => void;
+  onEnded: () => void;
+  /** Called when it is shown but cannot be opened. */
+  onFail: () => void;
 }
 
-function Slide({ photo, active, full, size, view, onSize, onVideo }: SlideProps) {
+function Slide(props: SlideProps) {
+  const { photo, active, full, size, view, onSize, onVideo, onEnded } = props;
   const [state, setState] = useState<"loading" | "loaded" | "failed">("loading");
+  const failed = active && state === "failed";
+  const onFail = useEffectEvent(props.onFail);
+  useEffect(() => {
+    if (failed) onFail();
+  }, [failed]);
   const source = `${convertFileSrc(String(photo.id), "photo")}?v=${photo.hash}`;
   if (state === "failed" && photo.video) return <VideoError photo={photo} hidden={!active} />;
   if (state === "failed") {
@@ -514,6 +704,7 @@ function Slide({ photo, active, full, size, view, onSize, onVideo }: SlideProps)
             setState("loaded");
           }}
           onError={() => setState("failed")}
+          onEnded={onEnded}
         />
       )}
       {full && !photo.video && (
@@ -575,8 +766,13 @@ function savedSeekStep(): number {
 }
 
 /** Includes the hash, so a photo edited since is loaded again. */
-function slideKey(photo: Photo): string {
+function fileKey(photo: Photo): string {
   return `${photo.id}-${photo.hash}`;
+}
+
+/** Also tells apart two of the same video in a playlist. */
+function slideKey(photo: Photo): string {
+  return `${entryKey(photo)}-${photo.hash}`;
 }
 
 function clamp(value: number, min: number, max: number): number {

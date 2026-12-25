@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 
-// These mirror the Rust types in src-tauri/src/library.rs, image_file.rs, rename.rs, scan.rs and
-// tags.rs.
+// These mirror the Rust types in src-tauri/src/library.rs, image_file.rs, playlists.rs, rename.rs,
+// scan.rs and tags.rs.
 
 export interface Folder {
   id: number;
@@ -32,8 +32,23 @@ export interface Photo {
   /** Whether it is a video, rather than a photo. */
   video: boolean;
   durationMs: number | null;
+  /** Where to continue a video that was left partway. */
+  resumeMs: number | null;
   tagIds: number[];
+  /** Tells apart two of the same video in a playlist. Only set there. */
+  itemId?: number;
 }
+
+export interface Playlist {
+  id: number;
+  name: string;
+  /** How many of its videos can be played now. */
+  count: number;
+  /** How many are not in the library at the moment. */
+  missing: number;
+}
+
+export type PlaylistItem = Photo & { itemId: number };
 
 export interface Tag {
   id: number;
@@ -123,6 +138,18 @@ export const api = {
   listTags: () => invoke<Tag[]>("list_tags"),
   addTag: (targets: Targets, name: string) => invoke<void>("add_tag", { targets, name }),
   removeTag: (targets: Targets, tagId: number) => invoke<void>("remove_tag", { targets, tagId }),
+  listPlaylists: () => invoke<Playlist[]>("list_playlists"),
+  playlistItems: (id: number) => invoke<PlaylistItem[]>("playlist_items", { id }),
+  createPlaylist: (name: string) => invoke<number>("create_playlist", { name }),
+  renamePlaylist: (id: number, name: string) => invoke<void>("rename_playlist", { id, name }),
+  deletePlaylist: (id: number) => invoke<void>("delete_playlist", { id }),
+  /** Returns how many were added. */
+  addToPlaylist: (id: number, photoIds: number[]) =>
+    invoke<number>("add_to_playlist", { id, photoIds }),
+  removeFromPlaylist: (itemId: number) => invoke<void>("remove_from_playlist", { itemId }),
+  reorderPlaylist: (id: number, itemIds: number[]) =>
+    invoke<void>("reorder_playlist", { id, itemIds }),
+  setResume: (photoId: number, ms: number | null) => invoke<void>("set_resume", { photoId, ms }),
   checkRename: (renames: Rename[]) => invoke<RenameProblem[]>("check_rename", { renames }),
   renamePhotos: (renames: Rename[]) => invoke<Renamed>("rename_photos", { renames }),
   lastRename: (folderId: number) => invoke<Renamed | null>("last_rename", { folderId }),

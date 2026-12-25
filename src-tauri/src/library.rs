@@ -4,7 +4,7 @@ use crate::db;
 use crate::image_file::{self, Camera};
 use crate::tags::tag_ids;
 use anyhow::{Context, Result, bail};
-use rusqlite::{Connection, OptionalExtension, named_params, params};
+use rusqlite::{Connection, OptionalExtension, Row, named_params, params};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
@@ -150,7 +150,17 @@ pub struct Photo {
     pub hash: String,
     pub video: bool,
     pub duration_ms: Option<i64>,
+    /// Where to continue a video that was left partway.
+    pub resume_ms: Option<i64>,
     pub tag_ids: Vec<i64>,
+}
+
+/// What [`Library::read_photo`] needs from a query on `photos`.
+pub fn photo_columns() -> String {
+    format!(
+        "photos.id, name, path, width, height, {DATE} AS date, thumb, thumb_error, file_hash,
+         video, duration_ms, resume_ms"
+    )
 }
 
 /// Read from the file itself when asked for, rather than stored.
@@ -347,12 +357,11 @@ impl Library {
     /// subfolders.
     pub fn photos(&self, query: &Query) -> Result<Vec<Photo>> {
         let conn = self.conn();
-        let mut tag_ids = tag_ids(&conn, "photo_tags", "photo_id")?;
+        let tag_ids = tag_ids(&conn, "photo_tags", "photo_id")?;
         let photos = conn
             .prepare(&format!(
                 "{SUBTREE}
-                 SELECT id, name, path, width, height, {DATE}, thumb, thumb_error, file_hash,
-                     video, duration_ms
+                 SELECT {}
                  FROM photos
                  WHERE missing = 0 AND (:video IS NULL OR video = :video) AND CASE WHEN :needed = 0
                      THEN ?1 IS NULL OR folder_id = ?1
@@ -360,6 +369,7 @@ impl Library {
                          AND (id IN ({MATCHING}) OR id IN (SELECT value FROM json_each(:keep)))
                      END
                  {}",
+                photo_columns(),
                 query.sort.order()
             ))?
             .query_map(
@@ -370,28 +380,32 @@ impl Library {
                     ":tags": json(&query.filter.tag_ids)?,
                     ":keep": json(&query.keep)?,
                 },
-                |r| {
-                    let id = r.get(0)?;
-                    Ok(Photo {
-                        id,
-                        tag_ids: tag_ids.remove(&id).unwrap_or_default(),
-                        name: r.get(1)?,
-                        path: r.get(2)?,
-                        width: r.get(3)?,
-                        height: r.get(4)?,
-                        date: r.get::<_, Option<String>>(5)?.unwrap_or_default(),
-                        thumb: r
-                            .get::<_, Option<String>>(6)?
-                            .map(|name| self.thumbs_dir.join(name)),
-                        thumb_error: r.get(7)?,
-                        hash: r.get(8)?,
-                        video: r.get(9)?,
-                        duration_ms: r.get(10)?,
-                    })
-                },
+                |r| self.read_photo(r, &tag_ids),
             )?
             .collect::<rusqlite::Result<_>>()?;
         Ok(photos)
+    }
+
+    /// Reads a row with [`photo_columns`], given the tags of all photos.
+    pub fn read_photo(&self, r: &Row, tag_ids: &HashMap<i64, Vec<i64>>) -> rusqlite::Result<Photo> {
+        let id = r.get(0)?;
+        Ok(Photo {
+            id,
+            tag_ids: tag_ids.get(&id).cloned().unwrap_or_default(),
+            name: r.get(1)?,
+            path: r.get(2)?,
+            width: r.get(3)?,
+            height: r.get(4)?,
+            date: r.get::<_, Option<String>>(5)?.unwrap_or_default(),
+            thumb: r
+                .get::<_, Option<String>>(6)?
+                .map(|name| self.thumbs_dir.join(name)),
+            thumb_error: r.get(7)?,
+            hash: r.get(8)?,
+            video: r.get(9)?,
+            duration_ms: r.get(10)?,
+            resume_ms: r.get(11)?,
+        })
     }
 }
 

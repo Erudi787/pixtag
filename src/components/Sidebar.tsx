@@ -1,6 +1,7 @@
 import { useState } from "react";
-import type { Filter, Tag } from "../api";
+import type { Filter, Playlist, Tag } from "../api";
 import type { FolderNode } from "../folders";
+import { Playlists } from "./Playlists";
 import { TagFilter } from "./TagFilter";
 
 interface Props {
@@ -15,11 +16,18 @@ interface Props {
   tags: Tag[];
   filter: Filter;
   onFilter: (filter: Filter) => void;
+  playlists: Playlist[];
+  /** The open playlist, which takes the place of a folder. */
+  playlist: number | null;
+  onPlaylist: (id: number) => void;
+  onNewPlaylist: () => void;
 }
 
 export function Sidebar(props: Props) {
-  const { tree, selected, busy, onSelect, onAdd, onRescan, onRemove, onTag } = props;
-  const { tags, filter, onFilter } = props;
+  const { tree, busy, onSelect, onAdd, onRescan, onRemove, onTag } = props;
+  const { tags, filter, onFilter, playlists, playlist, onPlaylist, onNewPlaylist } = props;
+  /** Undefined while a playlist is open, as no folder is then. */
+  const selected = playlist === null ? props.selected : undefined;
   const filtering = filter.tagIds.length > 0;
   const [collapsed, setCollapsed] = useState<ReadonlySet<number>>(new Set());
   /** What opening the folder shows: its photos, or what matches the filter. */
@@ -104,6 +112,7 @@ export function Sidebar(props: Props) {
         <span className="count">{total.toLocaleString()}</span>
       </div>
       <ul className="tree">{tree.map((node) => renderNode(node, 0))}</ul>
+      <Playlists playlists={playlists} open={playlist} onOpen={onPlaylist} onNew={onNewPlaylist} />
       <TagFilter tags={tags} filter={filter} onChange={onFilter} />
       <button className="add-folder" disabled={busy} onClick={onAdd}>
         Add folder

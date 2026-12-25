@@ -13,13 +13,19 @@ import {
   api,
   type Folder,
   type Photo,
+  type Playlist,
+  type PlaylistItem,
   type ScanProgress,
   type Tag,
   type Filter,
   type Kind,
   type Sort,
 } from "./api";
+import { ContextMenu } from "./components/ContextMenu";
+import { NameDialog } from "./components/NameDialog";
 import { PhotoGrid } from "./components/PhotoGrid";
+import { PlaylistPicker } from "./components/PlaylistPicker";
+import { PlaylistView } from "./components/PlaylistView";
 import { RenameDialog } from "./components/RenameDialog";
 import { Sidebar } from "./components/Sidebar";
 import { TagEditor } from "./components/TagEditor";
@@ -35,7 +41,7 @@ import {
   plural,
   type FolderNode,
 } from "./folders";
-import { folderKey, photoKey, toTargets, type Selection } from "./selection";
+import { entryKey, folderKey, photoKey, toTargets, type Selection } from "./selection";
 
 const REFRESH_MS = 1000;
 const NOTHING: Selection = new Set();
@@ -76,7 +82,23 @@ export default function App() {
   const [renaming, setRenaming] = useState<{ photos: Photo[]; skipped: number } | null>(null);
   /** The rename that the status bar offers to undo. */
   const [undoable, setUndoable] = useState<number | null>(null);
+  const [playlists, setPlaylists] = useState<Playlist[]>([]);
+  /** The open playlist, which is shown instead of a folder. */
+  const [playlistId, setPlaylistId] = useState<number | null>(null);
+  const [playlistItems, setPlaylistItems] = useState<{ of: number; items: PlaylistItem[] } | null>(
+    null,
+  );
+  /** Videos to choose a playlist for. */
+  const [adding, setAdding] = useState<number[] | null>(null);
+  /** The playlist to name, or null for a new one. */
+  const [naming, setNaming] = useState<{ playlist: Playlist | null } | null>(null);
+  /** What a right-click was on. */
+  const [menu, setMenu] = useState<{ key: string; x: number; y: number } | null>(null);
   const [viewing, setViewing] = useState<Photo | null>(null);
+  /** How the playlist was started. */
+  const [playing, setPlaying] = useState({ shuffled: false, skip: false });
+  /** What to tell in the viewer. */
+  const [viewerNotice, setViewerNotice] = useState<string | null>(null);
   const [lastViewed, setLastViewed] = useState<Photo | null>(null);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<ScanProgress | null>(null);
@@ -94,11 +116,19 @@ export default function App() {
   useEffect(() => {
     let stale = false;
     const query = { folderId: selected, filter, sort, keep: toTargets(keep).photoIds };
-    Promise.all([api.listFolders(filter), api.listPhotos(query), api.listTags()])
-      .then(([folders, photos, tags]) => {
+    Promise.all([
+      api.listFolders(filter),
+      api.listPhotos(query),
+      api.listTags(),
+      api.listPlaylists(),
+      playlistId === null ? null : api.playlistItems(playlistId),
+    ])
+      .then(([folders, photos, tags, playlists, items]) => {
         if (stale) return;
         setFolders(folders);
         setTags(tags);
+        setPlaylists(playlists);
+        setPlaylistItems(items && { of: playlistId!, items });
         setLoaded({ view, photos });
         // A tag is deleted once nothing has it, which must not leave a filter behind.
         const tagIds = filter.tagIds.filter((id) => tags.some((tag) => tag.id === id));
@@ -113,7 +143,7 @@ export default function App() {
     return () => {
       stale = true;
     };
-  }, [selected, filter, sort, keep, view, version]);
+  }, [selected, filter, sort, keep, view, playlistId, version]);
 
   useEffect(() => {
     const stop = listen<ScanProgress>("scan-progress", ({ payload }) => {
@@ -145,12 +175,21 @@ export default function App() {
   }
 
   const openFolder = (id: number | null) => {
+    setPlaylistId(null);
     setSelected(id);
     setSelection(NOTHING);
     setKeep([]);
   };
 
+  const openPlaylist = (id: number) => {
+    setPlaylistId(id);
+    setLastViewed(null);
+    setSelection(NOTHING);
+    setKeep([]);
+  };
+
   const changeFilter = (next: Filter) => {
+    setPlaylistId(null);
     setFilter(next);
     setSelection(NOTHING);
     setKeep([]);
@@ -202,8 +241,50 @@ export default function App() {
     return sort === "nameDescending" ? [...shown].reverse() : shown;
   }, [tree, trail, filtering, keep, sort]);
 
+  const playlist = playlists.find(({ id }) => id === playlistId);
+  const items = playlistItems?.of === playlistId ? playlistItems.items : null;
+  /** What the viewer steps through. */
+  const listed = playlistId === null ? photos : items;
   // Looked up each time, because a running scan can change the list.
-  const viewIndex = (viewing && photos?.findIndex((photo) => photo.id === viewing.id)) ?? -1;
+  const viewed = viewing && listed?.find((photo) => entryKey(photo) === entryKey(viewing));
+
+  const play = (item: PlaylistItem | null, shuffled: boolean) => {
+    if (!items || items.length === 0) return;
+    setPlaying({ shuffled, skip: item === null });
+    setViewing(item ?? items[shuffled ? Math.floor(Math.random() * items.length) : 0]);
+  };
+
+  /** Changes a playlist, without waiting for a scan. */
+  async function changePlaylist(work: () => Promise<string | null>) {
+    setError(null);
+    setUndoable(null);
+    try {
+      setNotice(await work());
+    } catch (e) {
+      setError(String(e));
+    }
+    refresh();
+  }
+
+  const deletePlaylist = ({ id, name }: Playlist) =>
+    changePlaylist(async () => {
+      const agreed = await confirm(
+        `Delete the playlist "${name}"?\n\nIts videos and their files stay where they are.`,
+        { title: "Delete playlist", kind: "warning", okLabel: "Delete" },
+      );
+      if (!agreed) return null;
+      await api.deletePlaylist(id);
+      setPlaylistId(null);
+      return `Deleted ${name}. Its videos were not touched.`;
+    });
+
+  /** The videos among these tiles, in the order shown. */
+  const videosIn = (keys: Iterable<string>) => {
+    const wanted = new Set(keys);
+    return (photos ?? [])
+      .filter((photo) => photo.video && wanted.has(photoKey(photo.id)))
+      .map((photo) => photo.id);
+  };
 
   const tagNamesById = useMemo(() => new Map(tags.map((tag) => [tag.id, tag.name])), [tags]);
   // In the order of `tags`, which is alphabetical.
@@ -240,20 +321,31 @@ export default function App() {
     run(async () => `${plural(await api.undoRename(batch), "file")} renamed back.`);
 
   /** Tags one tile, or the whole selection when the tile is part of it. */
-  const tag = (key: string) => setTagging(chosen.has(key) ? [...chosen] : [key]);
+  const targetsOf = (key: string) => (chosen.has(key) ? [...chosen] : [key]);
+  const tag = (key: string) => setTagging(targetsOf(key));
+  /** Only videos have more to offer than tags. */
+  const openMenu = (key: string, x: number, y: number) =>
+    videosIn(targetsOf(key)).length > 0 ? setMenu({ key, x, y }) : tag(key);
+  const chosenVideos = videosIn(chosen);
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    if (editor || renaming || viewIndex >= 0 || event.altKey) return;
+    if (editor || renaming || adding || naming || menu || viewed || event.altKey) return;
+    // Playlists have their own buttons for everything.
+    if (playlistId !== null) return;
     const key = event.key.toLowerCase();
     const ctrl = event.ctrlKey || event.metaKey;
+    const tile = document.activeElement?.closest<HTMLElement>("[data-key]")?.dataset.key;
     if (ctrl && key === "a" && photos) {
       setSelection(new Set(photos.map((photo) => photoKey(photo.id))));
     } else if (!ctrl && key === "escape" && chosen.size > 0) {
       setSelection(NOTHING);
     } else if (!ctrl && key === "f2") {
       startRename();
+    } else if (!ctrl && key === "a") {
+      const videos = chosen.size > 0 ? chosenVideos : tile ? videosIn([tile]) : [];
+      if (videos.length === 0) return;
+      setAdding(videos);
     } else if (!ctrl && key === "t") {
-      const tile = document.activeElement?.closest<HTMLElement>("[data-key]")?.dataset.key;
       if (chosen.size > 0) setTagging([...chosen]);
       else if (tile) setTagging([tile]);
       else return;
@@ -268,7 +360,7 @@ export default function App() {
     return () => window.removeEventListener("keydown", key);
   }, []);
 
-  const editor = tagging && describeTargets(tagging, folders ?? [], photos ?? []);
+  const editor = tagging && describeTargets(tagging, folders ?? [], listed ?? []);
   const folderTags = tagNames(trail.at(-1)?.tagIds ?? []);
   const filterText = tagNames(filter.tagIds).join(filter.matchAll ? " and " : " or ");
 
@@ -280,7 +372,7 @@ export default function App() {
 
   return (
     <>
-      <div className="app" inert={viewIndex >= 0}>
+      <div className="app" inert={Boolean(viewed)}>
         <Sidebar
           tree={tree}
           selected={selected}
@@ -293,134 +385,192 @@ export default function App() {
           tags={tags}
           filter={filter}
           onFilter={changeFilter}
+          playlists={playlists}
+          playlist={playlistId}
+          onPlaylist={openPlaylist}
+          onNewPlaylist={() => setNaming({ playlist: null })}
         />
         <main>
-          <header>
-            {trail.slice(0, -1).map((folder) => (
-              <span className="crumb" key={folder.id}>
-                <button onClick={() => openFolder(folder.id)}>{folder.name}</button>
-                <span aria-hidden="true">›</span>
-              </span>
-            ))}
-            <h1>{trail.at(-1)?.name ?? "All photos and videos"}</h1>
-            {photos && (
-              <span className="summary">
-                {subfolders.length > 0 && `${plural(subfolders.length, "folder")}, `}
-                {countFiles(photos)}
-                {filtering && ` tagged ${filterText}`}
-              </span>
-            )}
-            {!filtering && folderTags.length > 0 && (
-              <span className="header-tags" title={folderTags.join(", ")}>
-                {folderTags.join(", ")}
-              </span>
-            )}
-            <span className="header-actions">
-              {chosen.size > 0 ? (
-                <>
-                  <span>{chosen.size.toLocaleString()} selected</span>
-                  <button title="Tag the selection (T)" onClick={() => setTagging([...chosen])}>
-                    Edit tags
-                  </button>
-                  {renameButton}
-                  <button title="Clear the selection (Esc)" onClick={() => setSelection(NOTHING)}>
-                    Clear
-                  </button>
-                </>
-              ) : filtering ? (
-                <button onClick={() => changeFilter({ ...filter, tagIds: [] })}>
-                  Clear filter
-                </button>
-              ) : (
-                selected !== null && (
-                  <>
-                    <button onClick={() => setTagging([folderKey(selected)])}>
-                      Tag this folder
+          {playlistId !== null ? (
+            playlist && items ? (
+              <PlaylistView
+                key={playlistId}
+                playlist={playlist}
+                items={items}
+                onPlay={play}
+                onReorder={(order) =>
+                  changePlaylist(async () => {
+                    await api.reorderPlaylist(
+                      playlistId,
+                      order.map((item) => item.itemId),
+                    );
+                    return null;
+                  })
+                }
+                onRemove={(item) =>
+                  changePlaylist(async () => {
+                    await api.removeFromPlaylist(item.itemId);
+                    return `Removed ${item.name} from ${playlist.name}.`;
+                  })
+                }
+                onRename={() => setNaming({ playlist })}
+                onDelete={() => deletePlaylist(playlist)}
+                reveal={lastViewed?.itemId ?? null}
+              />
+            ) : (
+              <div className="empty" />
+            )
+          ) : (
+            <>
+              <header>
+                {trail.slice(0, -1).map((folder) => (
+                  <span className="crumb" key={folder.id}>
+                    <button onClick={() => openFolder(folder.id)}>{folder.name}</button>
+                    <span aria-hidden="true">›</span>
+                  </span>
+                ))}
+                <h1>{trail.at(-1)?.name ?? "All photos and videos"}</h1>
+                {photos && (
+                  <span className="summary">
+                    {subfolders.length > 0 && `${plural(subfolders.length, "folder")}, `}
+                    {countFiles(photos)}
+                    {filtering && ` tagged ${filterText}`}
+                  </span>
+                )}
+                {!filtering && folderTags.length > 0 && (
+                  <span className="header-tags" title={folderTags.join(", ")}>
+                    {folderTags.join(", ")}
+                  </span>
+                )}
+                <span className="header-actions">
+                  {chosen.size > 0 ? (
+                    <>
+                      <span>{chosen.size.toLocaleString()} selected</span>
+                      <button title="Tag the selection (T)" onClick={() => setTagging([...chosen])}>
+                        Edit tags
+                      </button>
+                      {chosenVideos.length > 0 && (
+                        <button
+                          title="Add the selected videos to a playlist (A)"
+                          onClick={() => setAdding(chosenVideos)}
+                        >
+                          Add to playlist
+                        </button>
+                      )}
+                      {renameButton}
+                      <button
+                        title="Clear the selection (Esc)"
+                        onClick={() => setSelection(NOTHING)}
+                      >
+                        Clear
+                      </button>
+                    </>
+                  ) : filtering ? (
+                    <button onClick={() => changeFilter({ ...filter, tagIds: [] })}>
+                      Clear filter
                     </button>
-                    {renameButton}
-                  </>
+                  ) : (
+                    selected !== null && (
+                      <>
+                        <button onClick={() => setTagging([folderKey(selected)])}>
+                          Tag this folder
+                        </button>
+                        {renameButton}
+                      </>
+                    )
+                  )}
+                  <select
+                    aria-label="Show"
+                    value={filter.kind}
+                    onChange={(event) =>
+                      changeFilter({ ...filter, kind: event.target.value as Kind })
+                    }
+                  >
+                    {Object.entries(KINDS).map(([value, label]) => (
+                      <option key={value} value={value}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Sort by"
+                    value={sort}
+                    onChange={(event) => changeSort(event.target.value as Sort)}
+                  >
+                    {Object.entries(SORTS).map(([value, label]) => (
+                      <option key={value} value={value}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </span>
+              </header>
+              {photos && subfolders.length + photos.length > 0 ? (
+                <PhotoGrid
+                  key={view}
+                  folders={subfolders}
+                  photos={photos}
+                  selection={chosen}
+                  tagNames={tagNames}
+                  onSelect={setSelection}
+                  onMenu={openMenu}
+                  onOpenFolder={filtering ? browse : openFolder}
+                  onOpenPhoto={setViewing}
+                  reveal={lastViewed}
+                />
+              ) : (
+                folders && (
+                  <div className="empty">
+                    {folders.length === 0 ? (
+                      <>
+                        <p>
+                          Add a folder to see its photos and videos here. Nothing is moved or
+                          copied.
+                        </p>
+                        <button className="primary" disabled={busy} onClick={addFolder}>
+                          Add folder
+                        </button>
+                      </>
+                    ) : filtering ? (
+                      photos && <p>Nothing in here is tagged {filterText}.</p>
+                    ) : (
+                      !busy &&
+                      photos && (
+                        <p>
+                          {filter.kind === "all"
+                            ? "No photos or videos that pixtag knows in here."
+                            : `No ${filter.kind} in here.`}
+                        </p>
+                      )
+                    )}
+                  </div>
                 )
               )}
-              <select
-                aria-label="Show"
-                value={filter.kind}
-                onChange={(event) => changeFilter({ ...filter, kind: event.target.value as Kind })}
-              >
-                {Object.entries(KINDS).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-              <select
-                aria-label="Sort by"
-                value={sort}
-                onChange={(event) => changeSort(event.target.value as Sort)}
-              >
-                {Object.entries(SORTS).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </span>
-          </header>
-          {photos && subfolders.length + photos.length > 0 ? (
-            <PhotoGrid
-              key={view}
-              folders={subfolders}
-              photos={photos}
-              selection={chosen}
-              tagNames={tagNames}
-              onSelect={setSelection}
-              onTag={tag}
-              onOpenFolder={filtering ? browse : openFolder}
-              onOpenPhoto={setViewing}
-              reveal={lastViewed}
-            />
-          ) : (
-            folders && (
-              <div className="empty">
-                {folders.length === 0 ? (
-                  <>
-                    <p>
-                      Add a folder to see its photos and videos here. Nothing is moved or copied.
-                    </p>
-                    <button className="primary" disabled={busy} onClick={addFolder}>
-                      Add folder
-                    </button>
-                  </>
-                ) : filtering ? (
-                  photos && <p>Nothing in here is tagged {filterText}.</p>
-                ) : (
-                  !busy &&
-                  photos && (
-                    <p>
-                      {filter.kind === "all"
-                        ? "No photos or videos that pixtag knows in here."
-                        : `No ${filter.kind} in here.`}
-                    </p>
-                  )
-                )}
-              </div>
-            )
+            </>
           )}
           <Status busy={busy} progress={progress} notice={notice} error={error}>
             {undoable !== null && <button onClick={() => undoRename(undoable)}>Undo</button>}
           </Status>
         </main>
       </div>
-      {photos && viewIndex >= 0 && (
+      {listed && viewed && (
         <Viewer
-          photos={photos}
-          index={viewIndex}
-          tags={tagNames(photos[viewIndex].tagIds)}
-          paused={editor !== null}
-          onTag={() => setTagging([photoKey(photos[viewIndex].id)])}
-          onShow={setViewing}
+          listed={listed}
+          photo={viewed}
+          playlist={playlist ? { name: playlist.name, ...playing } : null}
+          notice={viewerNotice}
+          tags={tagNames(viewed.tagIds)}
+          paused={editor !== null || adding !== null}
+          onTag={() => setTagging([photoKey(viewed.id)])}
+          onAdd={() => setAdding([viewed.id])}
+          onShow={(photo) => {
+            setViewing(photo);
+            setViewerNotice(null);
+          }}
           onClose={() => {
             setLastViewed(viewing);
             setViewing(null);
+            setViewerNotice(null);
             setKeep([]);
           }}
         />
@@ -429,15 +579,62 @@ export default function App() {
         <TagEditor
           {...editor}
           tags={tags}
-          dark={viewIndex >= 0}
+          dark={Boolean(viewed)}
           onChanged={() => {
             if (filtering) setKeep([...new Set([...keep, ...tagging!])]);
             refresh();
           }}
           onClose={() => {
             setTagging(null);
-            if (viewIndex < 0) setKeep([]);
+            if (!viewed) setKeep([]);
           }}
+        />
+      )}
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          items={[
+            { label: "Edit tags", hint: "T", run: () => tag(menu.key) },
+            {
+              label: "Add to playlist",
+              hint: "A",
+              run: () => setAdding(videosIn(targetsOf(menu.key))),
+            },
+          ]}
+          onClose={() => setMenu(null)}
+        />
+      )}
+      {adding && (
+        <PlaylistPicker
+          videoIds={adding}
+          playlists={playlists}
+          dark={Boolean(viewed)}
+          onAdded={(name, count) => {
+            const text = `Added ${plural(count, "video")} to ${name}.`;
+            setAdding(null);
+            setSelection(NOTHING);
+            setError(null);
+            setUndoable(null);
+            if (viewed) setViewerNotice(text);
+            else setNotice(text);
+            refresh();
+          }}
+          onClose={() => setAdding(null)}
+        />
+      )}
+      {naming && (
+        <NameDialog
+          title={naming.playlist ? `Rename ${naming.playlist.name}` : "New playlist"}
+          name={naming.playlist?.name ?? ""}
+          action={naming.playlist ? "Rename" : "Create"}
+          onSave={async (name) => {
+            if (naming.playlist) await api.renamePlaylist(naming.playlist.id, name);
+            else openPlaylist(await api.createPlaylist(name));
+            setNaming(null);
+            refresh();
+          }}
+          onClose={() => setNaming(null)}
         />
       )}
       {renaming && folder && (
@@ -468,7 +665,8 @@ export default function App() {
 function describeTargets(keys: string[], allFolders: Folder[], allPhotos: Photo[]) {
   const wanted = toTargets(keys);
   const photoIds = new Set(wanted.photoIds);
-  const photos = allPhotos.filter((photo) => photoIds.has(photo.id));
+  // Deleting each id found leaves out repeats of the same video in a playlist.
+  const photos = allPhotos.filter((photo) => photoIds.delete(photo.id));
   const folders = allFolders.filter((folder) => wanted.folderIds.includes(folder.id));
   const items = [...folders, ...photos];
   if (items.length === 0) return null;

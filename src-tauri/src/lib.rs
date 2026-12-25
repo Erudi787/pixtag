@@ -3,12 +3,14 @@ mod db;
 mod image_file;
 mod library;
 mod natural;
+mod playlists;
 mod rename;
 mod scan;
 mod tags;
 mod video;
 
 use library::{Filter, Folder, Library, Photo, PhotoDetails, Query};
+use playlists::{Item, Playlist};
 use rename::{Problem, Rename, Renamed};
 use scan::{Progress, Summary};
 use std::fs::File;
@@ -89,6 +91,73 @@ async fn remove_tag(
     tag_id: i64,
 ) -> CommandResult<()> {
     run_on_library(state, move |library| library.remove_tag(&targets, tag_id)).await
+}
+
+#[tauri::command]
+async fn list_playlists(state: State<'_, LibraryState>) -> CommandResult<Vec<Playlist>> {
+    run_on_library(state, |library| library.playlists()).await
+}
+
+#[tauri::command]
+async fn playlist_items(state: State<'_, LibraryState>, id: i64) -> CommandResult<Vec<Item>> {
+    run_on_library(state, move |library| library.playlist_items(id)).await
+}
+
+#[tauri::command]
+async fn create_playlist(state: State<'_, LibraryState>, name: String) -> CommandResult<i64> {
+    run_on_library(state, move |library| library.create_playlist(&name)).await
+}
+
+#[tauri::command]
+async fn rename_playlist(
+    state: State<'_, LibraryState>,
+    id: i64,
+    name: String,
+) -> CommandResult<()> {
+    run_on_library(state, move |library| library.rename_playlist(id, &name)).await
+}
+
+#[tauri::command]
+async fn delete_playlist(state: State<'_, LibraryState>, id: i64) -> CommandResult<()> {
+    run_on_library(state, move |library| library.delete_playlist(id)).await
+}
+
+#[tauri::command]
+async fn add_to_playlist(
+    state: State<'_, LibraryState>,
+    id: i64,
+    photo_ids: Vec<i64>,
+) -> CommandResult<usize> {
+    run_on_library(state, move |library| {
+        library.add_to_playlist(id, &photo_ids)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn remove_from_playlist(state: State<'_, LibraryState>, item_id: i64) -> CommandResult<()> {
+    run_on_library(state, move |library| library.remove_from_playlist(item_id)).await
+}
+
+#[tauri::command]
+async fn reorder_playlist(
+    state: State<'_, LibraryState>,
+    id: i64,
+    item_ids: Vec<i64>,
+) -> CommandResult<()> {
+    run_on_library(state, move |library| {
+        library.reorder_playlist(id, &item_ids)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn set_resume(
+    state: State<'_, LibraryState>,
+    photo_id: i64,
+    ms: Option<i64>,
+) -> CommandResult<()> {
+    run_on_library(state, move |library| library.set_resume(photo_id, ms)).await
 }
 
 #[tauri::command]
@@ -231,6 +300,15 @@ pub fn run() {
             list_tags,
             add_tag,
             remove_tag,
+            list_playlists,
+            playlist_items,
+            create_playlist,
+            rename_playlist,
+            delete_playlist,
+            add_to_playlist,
+            remove_from_playlist,
+            reorder_playlist,
+            set_resume,
             check_rename,
             rename_photos,
             last_rename,

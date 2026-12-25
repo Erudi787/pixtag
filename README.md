@@ -2,7 +2,7 @@
 
 A desktop photo and video viewer for tagging, filtering and batch-renaming local files. Built with Tauri 2 (Rust), React and TypeScript.
 
-> **Status: early development.** You can add folders, browse their photos and videos, view and play them, tag them, filter by tag and rename them in batches. `pixtag` is a working title.
+> **Status: early development.** You can add folders, browse their photos and videos, view and play them, tag them, filter by tag, rename them in batches and play videos from playlists. `pixtag` is a working title.
 
 ## Roadmap
 
@@ -13,7 +13,8 @@ A desktop photo and video viewer for tagging, filtering and batch-renaming local
 - [x] **5. Filter and sort:** combine tags with AND/OR, folder tree with match counts, sort by date or name
 - [x] **6. Batch rename:** replace, prefix, suffix or insert, with number or letter counters, live preview, conflict checks and undo
 - [x] **7. Videos:** play, seek, change speed, zoom, unwrap VR videos, and list them with or without photos
-- [ ] **8. Polish:** folder watching, missing-file handling, configurable data location
+- [x] **8. Playlists:** play videos in your own order, with loop, shuffle and a queue, and continue where you left off
+- [ ] **9. Polish:** folder watching, missing-file handling, configurable data location
 
 ## Design
 
@@ -24,7 +25,7 @@ A desktop photo and video viewer for tagging, filtering and batch-renaming local
 
 ## Tagging
 
-Right-click a photo or folder to tag it. To tag several at once, tick their circles, or use Ctrl+click and Shift+click, then press `T`. A folder's tags belong to the folder itself, not to the photos inside.
+Right-click a photo or folder to tag it, or a video and choose **Edit tags**. To tag several at once, tick their circles, or use Ctrl+click and Shift+click, then press `T`. A folder's tags belong to the folder itself, not to the photos inside.
 
 Removing a folder from pixtag keeps its tags in the database, so they return if you add it again.
 
@@ -32,6 +33,7 @@ Removing a folder from pixtag keeps its tags in the database, so they return if 
 |---|---|
 | `T` | Tag the selection, or the focused photo or folder |
 | Ctrl+A | Select all photos shown |
+| `A` | Add the selected videos, or the focused one, to a playlist |
 | Esc | Clear the selection |
 
 ## Filtering and sorting
@@ -78,12 +80,30 @@ And for videos:
 | Up / Down | Volume |
 | `M` | Mute |
 | `V` | Unwrap as a VR video, or show it as it is |
+| `R` | Loop: off or this video. In a playlist: off, the playlist, or this video |
+| `A` | Add to a playlist |
+| `S` | Shuffle, in a playlist |
+| `Q` | Show what plays next, in a playlist |
 
 Hold the mouse over the progress bar to see a preview of that moment, and click to go there.
 
 To change how far Left and Right jump, pick from 1 to 60 seconds in the player bar. pixtag remembers it. If you hold an arrow key to pass photos, it stops at the first video. On a video that pixtag can't play, the arrow keys move on, as with photos.
 
 Drag a zoomed-in video to move it, as with photos. The speed stays the same for the next video, until you leave the viewer. The volume is remembered.
+
+Turn on **Autoplay** in the player bar to go on to the next video in a folder when one ends. It passes photos, and pixtag remembers it.
+
+If you leave a video of a minute or longer partway, it continues there the next time you open it. **Start over** goes back to the beginning. Videos that start by themselves, through autoplay or in a playlist, always start at the beginning.
+
+## Playlists
+
+Select videos in a folder and press `A`, or right-click one, to add them to a playlist or a new one. A playlist can have videos from different folders, and the same video more than once. Photos cannot be added.
+
+Open a playlist from the left panel to play or shuffle it. Drag videos by their handle to change the order. Deleting a playlist, or removing a video from one, never touches the files.
+
+Playlists go on to the next video by themselves, passing any that pixtag cannot play. Loop and shuffle last until you leave the viewer. Shuffling does not change the order of the playlist itself.
+
+Like tags, playlists follow videos that are moved or renamed. A video that is missing keeps its place for when it returns.
 
 ## VR videos
 

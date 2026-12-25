@@ -9,6 +9,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0002_tags.up.sql"),
     include_str!("../migrations/0003_renames.up.sql"),
     include_str!("../migrations/0004_videos.up.sql"),
+    include_str!("../migrations/0005_playlists.up.sql"),
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {
@@ -52,6 +53,7 @@ mod tests {
         };
         // Newest first, one for every migration.
         let down = [
+            include_str!("../migrations/0005_playlists.down.sql"),
             include_str!("../migrations/0004_videos.down.sql"),
             include_str!("../migrations/0003_renames.down.sql"),
             include_str!("../migrations/0002_tags.down.sql"),
