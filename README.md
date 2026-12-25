@@ -174,3 +174,7 @@ npm run tauri build   # build an installer
 In `src-tauri`, `cargo test` runs the backend tests. The app icon is drawn in `src-tauri/icons/icon.svg`; `npx tauri icon` makes the other sizes from it.
 
 `npm run notices` updates `THIRD-PARTY-NOTICES.txt`, which comes with the app. Run it after changing dependencies.
+
+## License
+
+[MIT](LICENSE). The libraries that come with the app keep their own licences, listed in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
