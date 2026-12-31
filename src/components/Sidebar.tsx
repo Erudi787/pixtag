@@ -45,6 +45,9 @@ interface Props {
   onData: () => void;
   /** A newer version of pixtag to tell about. */
   update: string | null;
+  /** The version that is running. */
+  version: string;
+  /** Offers to update pixtag, or to look for an update. */
   onUpdate: () => void;
   onHideUpdate: () => void;
 }
@@ -54,7 +57,7 @@ export function Sidebar(props: Props) {
   const { tags, filter, onFilter, onClearTags, playlists, playlist, onPlaylist, onNewPlaylist } =
     props;
   const { missing, page, onMissing, onManageTags, onTagMenu, onData } = props;
-  const { update, onUpdate, onHideUpdate } = props;
+  const { update, version, onUpdate, onHideUpdate } = props;
   const showsMissing = page === "missing";
   /** Undefined while something else is open instead of a folder. */
   const selected = playlist === null && page === null ? props.selected : undefined;
@@ -170,7 +173,7 @@ export function Sidebar(props: Props) {
       />
       {update && (
         <div className="update" role="status">
-          <button title="Open the download page in your browser" onClick={onUpdate}>
+          <button title="Update pixtag" onClick={onUpdate}>
             <DownloadSimpleIcon />
             <span>Version {update} is out</span>
           </button>
@@ -183,10 +186,15 @@ export function Sidebar(props: Props) {
         <FolderPlusIcon />
         Add folder
       </button>
-      <button className="data-button" disabled={busy} onClick={onData}>
-        <HardDrivesIcon />
-        Data location
-      </button>
+      <div className="sidebar-end">
+        <button className="data-button" disabled={busy} onClick={onData}>
+          <HardDrivesIcon />
+          Data location
+        </button>
+        <button className="data-button" title="Look for updates" onClick={onUpdate}>
+          v{version}
+        </button>
+      </div>
     </nav>
   );
 }

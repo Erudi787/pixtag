@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 
 // These mirror the Rust types in src-tauri/src/library.rs, image_file.rs, missing.rs, playlists.rs,
 // rename.rs, scan.rs, storage.rs and tags.rs, and in lib.rs.
@@ -199,6 +199,13 @@ export const api = {
   renamePhotos: (renames: Rename[]) => invoke<Renamed>("rename_photos", { renames }),
   lastRename: (folderId: number) => invoke<Renamed | null>("last_rename", { folderId }),
   undoRename: (batch: number) => invoke<number>("undo_rename", { batch }),
+  /** Returns the newest version if it is newer than this one. */
+  checkUpdate: () => invoke<string | null>("check_update"),
+  /** Downloads the version that was found, telling how many percent are done. */
+  downloadUpdate: (onProgress: (percent: number) => void) =>
+    invoke<void>("download_update", { onProgress: new Channel(onProgress) }),
+  /** Closes pixtag to install what was downloaded, and opens it again. */
+  installUpdate: () => invoke<void>("install_update"),
   openDownloads: () => invoke<void>("open_downloads"),
   openInDefaultApp: (id: number) => invoke<void>("open_in_default_app", { id }),
   addFolder: (path: string) => invoke<number>("add_folder", { path }),

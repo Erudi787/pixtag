@@ -311,6 +311,11 @@ button:disabled {
   background: var(--hover);
 }
 
+.sidebar-end {
+  display: flex;
+  justify-content: space-between;
+}
+
 .data-button {
   padding: 7px;
   color: var(--muted);
@@ -697,6 +702,12 @@ progress {
 .data-dialog {
   width: 480px;
   margin: 12vh auto auto;
+}
+
+.data-dialog progress {
+  max-width: none;
+  width: 100%;
+  accent-color: var(--text);
 }
 
 .data-dialog b {

@@ -10,6 +10,7 @@ mod rename;
 mod scan;
 mod storage;
 mod tags;
+mod update;
 mod video;
 mod watch;
 
@@ -110,7 +111,7 @@ async fn photo_details(state: State<'_, LibraryState>, id: i64) -> CommandResult
     run_on_library(state, move |library| library.photo_details(id)).await
 }
 
-/// Opens the page to download the newest version from, in the browser.
+/// Opens the page of the newest version in the browser, to read about or download it.
 #[tauri::command]
 async fn open_downloads() -> CommandResult<()> {
     open::that_detached("https://github.com/Erudi787/pixtag/releases/latest")
@@ -505,6 +506,8 @@ fn allow_thumbs(app: &AppHandle, library: &Library) -> anyhow::Result<()> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(update::Updates::default())
         .register_asynchronous_uri_scheme_protocol("photo", |context, request, responder| {
             let app = context.app_handle().clone();
             tauri::async_runtime::spawn_blocking(move || {
@@ -516,6 +519,9 @@ pub fn run() {
             list_photos,
             photo_details,
             open_downloads,
+            update::check_update,
+            update::download_update,
+            update::install_update,
             open_in_default_app,
             list_tags,
             add_tags,

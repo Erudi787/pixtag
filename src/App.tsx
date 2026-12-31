@@ -16,6 +16,7 @@ import {
   TrashIcon,
   XIcon,
 } from "@phosphor-icons/react";
+import { getVersion } from "@tauri-apps/api/app";
 import { listen } from "@tauri-apps/api/event";
 import { confirm, open } from "@tauri-apps/plugin-dialog";
 import {
@@ -44,6 +45,7 @@ import { RenameDialog } from "./components/RenameDialog";
 import { Sidebar } from "./components/Sidebar";
 import { TagEditor } from "./components/TagEditor";
 import { TagsPage } from "./components/TagsPage";
+import { UpdateDialog } from "./components/UpdateDialog";
 import { Viewer } from "./components/Viewer";
 import {
   buildTree,
@@ -153,6 +155,10 @@ export default function App() {
   const [version, setVersion] = useState(0);
   /** A newer version of pixtag, only the first time it is seen. */
   const [update, setUpdate] = useState<string | null>(null);
+  /** The version that is running. */
+  const [running, setRunning] = useState("");
+  /** Whether the window to update pixtag is open. */
+  const [updating, setUpdating] = useState(false);
   /** When the last load ended. Infinity while a refresh is under way. */
   const lastRefresh = useRef(0);
   const refresh = useCallback(() => setVersion((v) => v + 1), []);
@@ -224,6 +230,7 @@ export default function App() {
   // Once per start. Without a connection there is simply nothing to tell.
   useEffect(() => {
     let stale = false;
+    void getVersion().then(setRunning);
     findUpdate()
       .then((version) => {
         if (stale || !version) return;
@@ -628,7 +635,7 @@ export default function App() {
 
   /** The back button of a mouse, or Alt+Left. */
   const goBackAnywhere = () => {
-    if (editor || renaming || adding || naming || menu || inspected || locating) return;
+    if (editor || renaming || adding || naming || menu || inspected || locating || updating) return;
     if (viewed) closeViewer();
     else goBack();
   };
@@ -641,7 +648,8 @@ export default function App() {
       if (!event.repeat) goBackAnywhere();
       return;
     }
-    if (editor || renaming || adding || naming || menu || inspected || viewed || locating) return;
+    if (editor || renaming || adding || naming || menu || inspected || viewed) return;
+    if (locating || updating) return;
     if (event.altKey) return;
     const key = event.key.toLowerCase();
     const ctrl = event.ctrlKey || event.metaKey;
@@ -728,7 +736,11 @@ export default function App() {
           onTagMenu={openTagMenu}
           onData={() => setLocating(true)}
           update={update}
-          onUpdate={() => api.openDownloads().catch((e) => setError(String(e)))}
+          version={running}
+          onUpdate={() => {
+            setUpdate(null);
+            setUpdating(true);
+          }}
           onHideUpdate={() => setUpdate(null)}
         />
         <main>
@@ -1010,6 +1022,7 @@ export default function App() {
           onClose={() => setNaming(null)}
         />
       )}
+      {updating && <UpdateDialog current={running} onClose={() => setUpdating(false)} />}
       {locating && <DataDialog progress={progress} onClose={() => setLocating(false)} />}
       {renaming && folder && (
         <RenameDialog

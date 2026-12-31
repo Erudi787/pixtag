@@ -32,7 +32,7 @@ When pixtag opens, it asks GitHub once whether there is a newer version. If ther
 - Photos and videos stay where they are on disk. Tags live in a local SQLite database, not in the image files.
 - Photos are matched by a quick content hash, so tags survive when a file is moved or renamed and its folder is scanned again. Tags on a renamed folder follow its photos.
 - Only batch rename touches your files, and it changes nothing but their names. Scanning just reads them. OneDrive photos that are not on this computer are skipped, not downloaded.
-- Everything runs locally, with no account or cloud service. The only thing pixtag goes online for is to ask GitHub for its newest version.
+- Everything runs locally, with no account or cloud service. The only thing pixtag goes online for is to ask GitHub for its newest version, and to download it when you choose to update.
 
 ## Tagging
 
@@ -169,6 +169,12 @@ The `PIXTAG_DATA_DIR` environment variable overrides this, which is handy for te
 
 Thumbnails are made once per photo and kept in the `thumbs` folder there, even after you remove a folder from pixtag, so adding it again takes seconds. You can delete `thumbs` to free space while pixtag is closed; rescanning a folder makes its thumbnails again.
 
+## Updates
+
+When pixtag opens, it looks for a newer version in the background. If there is one, a line in the left panel says so, once for each version. Click it and choose **Update**: pixtag downloads the new version, closes, installs it and opens again. Nothing is downloaded before that. To look for an update yourself, click the version number at the bottom of the left panel.
+
+Every update is signed, and pixtag refuses one that is not. Version 1.0.0 and older cannot update themselves: download the [newest installer](https://github.com/Erudi787/pixtag/releases/latest) once and run it. Your library stays.
+
 ## Development
 
 Requirements: Node.js 22+, Rust (stable) and the [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your OS. Developed on Windows 11; other platforms are untested.
@@ -180,6 +186,8 @@ npm run tauri build   # build an installer
 ```
 
 In `src-tauri`, `cargo test` runs the backend tests. The icons in the interface are from [Phosphor Icons](https://phosphoricons.com). The app icon is drawn in `src-tauri/icons/icon.svg`; `npx tauri icon` makes the other sizes from it.
+
+Releases are built with `npm run release`. It signs the installer with the key in `TAURI_SIGNING_PRIVATE_KEY`, and writes `latest.json`, which tells installed copies about the new version. Attach both, from `src-tauri/target/release/bundle/nsis`, to a GitHub release tagged `v` and the version.
 
 `npm run notices` updates `THIRD-PARTY-NOTICES.txt`, which comes with the app. Run it after changing dependencies.
 

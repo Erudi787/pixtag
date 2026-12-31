@@ -9,6 +9,7 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
+    "release": "tauri build --config src-tauri/tauri.release.conf.json && node scripts/latest.mjs",
     "notices": "node scripts/notices.mjs"
   },
   "dependencies": {

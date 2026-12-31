@@ -35,6 +35,7 @@ zune-heic = "0.5.3"
 renamore = "0.3.2"
 notify = "8"
 open = { version = "5", features = ["shellexecute-on-windows"] }
+tauri-plugin-updater = { version = "2", default-features = false, features = ["rustls-tls"] }
 
 # For video previews.
 [target.'cfg(windows)'.dependencies]

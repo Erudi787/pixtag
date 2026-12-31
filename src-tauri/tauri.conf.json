@@ -22,11 +22,18 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost photo: http://photo.localhost; media-src photo: http://photo.localhost; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost https://api.github.com",
+      "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost photo: http://photo.localhost; media-src photo: http://photo.localhost; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost",
       "assetProtocol": {
         "enable": true,
         "scope": []
       }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDBGQUI1QTEzMTFFQTVGNUQKUldSZFgrb1JFMXFyRCtNR2hHVWtjL0VQbE5rd3pDZXVjZStjVkcrS1gwMXpISjJkUXoyMEdEaG0K",
+      "endpoints": ["https://github.com/Erudi787/pixtag/releases/latest/download/latest.json"],
+      "requireSignedVersion": true
     }
   },
   "bundle": {
