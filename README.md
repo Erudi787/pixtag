@@ -12,6 +12,8 @@ The installer is not signed, so Windows may say that it protected your PC. If yo
 
 A newer version installs over the old one and keeps your library. Uninstalling keeps it too, unless you tick the box to delete the application data. That box only covers the default location, not a folder you chose under **Data location**.
 
+When pixtag opens, it asks GitHub once whether there is a newer version. If there is, a line in the left panel says so, only the first time. Nothing about you or your files is sent, and nothing is downloaded or installed by itself.
+
 ## Roadmap
 
 - [x] **1. Setup:** Tauri + React + TypeScript project that builds and launches
@@ -30,11 +32,11 @@ A newer version installs over the old one and keeps your library. Uninstalling k
 - Photos and videos stay where they are on disk. Tags live in a local SQLite database, not in the image files.
 - Photos are matched by a quick content hash, so tags survive when a file is moved or renamed and its folder is scanned again. Tags on a renamed folder follow its photos.
 - Only batch rename touches your files, and it changes nothing but their names. Scanning just reads them. OneDrive photos that are not on this computer are skipped, not downloaded.
-- Everything runs locally, with no account or cloud service.
+- Everything runs locally, with no account or cloud service. The only thing pixtag goes online for is to ask GitHub for its newest version.
 
 ## Tagging
 
-Right-click a photo or video and choose **Edit tags**, or right-click a folder. To tag several at once, tick their circles, or use Ctrl+click and Shift+click, then press `T`. A folder's tags belong to the folder itself, not to the photos inside.
+Right-click a photo or video and choose **Edit tags**, or right-click a folder. To tag several at once, tick their circles, or use Ctrl+click and Shift+click, then press `T`. To add several tags in one go, separate them with a semicolon, such as `beach; summer`. **Done** adds what you typed and closes the window, Enter adds it and lets you type another. A folder's tags belong to the folder itself, not to the photos inside.
 
 Removing a folder from pixtag keeps its tags in the database, so they return if you add it again.
 
@@ -45,11 +47,11 @@ To rename, merge or delete tags, click **Manage** next to **Tags** in the left p
 | `T` | Tag the selection, or the focused photo or folder |
 | Ctrl+A | Select all photos shown |
 | `A` | Add the selected photos and videos, or the focused one, to a playlist |
-| Esc | Clear the selection |
+| Backspace, Esc, Alt+Left, or the back button of a mouse | Go back to what was open before. With a selection, Esc clears that first |
 
 ## Filtering and sorting
 
-The left panel lists the tags that are used in the open folder and its subfolders. Tick some to show only the photos and folders that have them. With two or more tags, choose whether to match all or any of them. Folder counts then show how much matches inside.
+The left panel lists the tags that are used in the open folder and its subfolders. Tick some to show only the photos and folders that have them. With two or more tags, choose whether to match all or any of them. Folder counts then show how much matches inside. **Clear** next to **Tags** unticks them all, and going back returns to the folder as it was before you ticked any.
 
 To see only photos or only videos, use the list next to the sort order. It works together with tags.
 
@@ -86,7 +88,7 @@ A rename happens completely or not at all, and never replaces another file. If p
 | `A` | Add to a playlist |
 | `I` | Info |
 | `F` or F11 | Full screen |
-| Esc | Leave full screen, then close |
+| Esc or Backspace | Leave full screen, then close |
 
 And for videos:
 
@@ -171,7 +173,7 @@ npm run tauri dev     # run the app with hot reload
 npm run tauri build   # build an installer
 ```
 
-In `src-tauri`, `cargo test` runs the backend tests. The app icon is drawn in `src-tauri/icons/icon.svg`; `npx tauri icon` makes the other sizes from it.
+In `src-tauri`, `cargo test` runs the backend tests. The icons in the interface are from [Phosphor Icons](https://phosphoricons.com). The app icon is drawn in `src-tauri/icons/icon.svg`; `npx tauri icon` makes the other sizes from it.
 
 `npm run notices` updates `THIRD-PARTY-NOTICES.txt`, which comes with the app. Run it after changing dependencies.
 

@@ -1,4 +1,16 @@
 import { useState } from "react";
+import {
+  ArrowsClockwiseIcon,
+  CaretRightIcon,
+  DownloadSimpleIcon,
+  FileXIcon,
+  FolderIcon,
+  FolderOpenIcon,
+  FolderPlusIcon,
+  HardDrivesIcon,
+  ImageIcon,
+  XIcon,
+} from "@phosphor-icons/react";
 import type { Filter, Playlist, Tag } from "../api";
 import type { FolderNode } from "../folders";
 import { Playlists } from "./Playlists";
@@ -16,6 +28,7 @@ interface Props {
   tags: Tag[];
   filter: Filter;
   onFilter: (filter: Filter) => void;
+  onClearTags: () => void;
   playlists: Playlist[];
   /** The open playlist, which takes the place of a folder. */
   playlist: number | null;
@@ -29,12 +42,18 @@ interface Props {
   onManageTags: () => void;
   onTagMenu: (tag: Tag, x: number, y: number) => void;
   onData: () => void;
+  /** A newer version of pixtag to tell about. */
+  update: string | null;
+  onUpdate: () => void;
+  onHideUpdate: () => void;
 }
 
 export function Sidebar(props: Props) {
   const { tree, busy, onSelect, onAdd, onRescan, onRemove, onTag } = props;
-  const { tags, filter, onFilter, playlists, playlist, onPlaylist, onNewPlaylist } = props;
+  const { tags, filter, onFilter, onClearTags, playlists, playlist, onPlaylist, onNewPlaylist } =
+    props;
   const { missing, page, onMissing, onManageTags, onTagMenu, onData } = props;
+  const { update, onUpdate, onHideUpdate } = props;
   const showsMissing = page === "missing";
   /** Undefined while something else is open instead of a folder. */
   const selected = playlist === null && page === null ? props.selected : undefined;
@@ -74,9 +93,7 @@ export function Sidebar(props: Props) {
               aria-label={`Subfolders of ${node.name}`}
               onClick={() => toggle(node.id)}
             >
-              <svg viewBox="0 0 10 10" aria-hidden="true">
-                <path d="M3 1.5 7 5 3 8.5" />
-              </svg>
+              <CaretRightIcon size={12} weight="bold" />
             </button>
           ) : (
             <span className="twisty" />
@@ -87,16 +104,19 @@ export function Sidebar(props: Props) {
             aria-current={selected === node.id || undefined}
             onClick={() => onSelect(node.id)}
           >
-            {node.name}
+            {selected === node.id ? <FolderOpenIcon /> : <FolderIcon />}
+            <span>{node.name}</span>
           </button>
           <span className="count">{count(node).toLocaleString()}</span>
         </div>
         {selected === node.id && node.isRoot && (
           <div className="folder-actions">
             <button disabled={busy} onClick={() => onRescan(node.id)}>
+              <ArrowsClockwiseIcon size={14} />
               Rescan
             </button>
             <button disabled={busy} onClick={() => onRemove(node)}>
+              <XIcon size={14} />
               Remove
             </button>
           </div>
@@ -117,7 +137,8 @@ export function Sidebar(props: Props) {
           aria-current={selected === null || undefined}
           onClick={() => onSelect(null)}
         >
-          All photos and videos
+          <ImageIcon />
+          <span>All photos and videos</span>
         </button>
         <span className="count">{total.toLocaleString()}</span>
       </div>
@@ -130,7 +151,8 @@ export function Sidebar(props: Props) {
             aria-current={showsMissing || undefined}
             onClick={onMissing}
           >
-            Missing files
+            <FileXIcon />
+            <span>Missing files</span>
           </button>
           <span className="count">{missing.toLocaleString()}</span>
         </div>
@@ -140,14 +162,28 @@ export function Sidebar(props: Props) {
         tags={tags}
         filter={filter}
         onChange={onFilter}
+        onClear={onClearTags}
         onMenu={onTagMenu}
         managing={page === "tags"}
         onManage={onManageTags}
       />
+      {update && (
+        <div className="update" role="status">
+          <button title="Open the download page in your browser" onClick={onUpdate}>
+            <DownloadSimpleIcon />
+            <span>Version {update} is out</span>
+          </button>
+          <button aria-label="Hide" title="Hide" onClick={onHideUpdate}>
+            <XIcon size={12} />
+          </button>
+        </div>
+      )}
       <button className="add-folder" disabled={busy} onClick={onAdd}>
+        <FolderPlusIcon />
         Add folder
       </button>
       <button className="data-button" disabled={busy} onClick={onData}>
+        <HardDrivesIcon />
         Data location
       </button>
     </nav>

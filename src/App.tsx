@@ -8,6 +8,14 @@ import {
   type ComponentProps,
   type ReactNode,
 } from "react";
+import {
+  FolderPlusIcon,
+  PencilSimpleIcon,
+  QueueIcon,
+  TagIcon,
+  TrashIcon,
+  XIcon,
+} from "@phosphor-icons/react";
 import { listen } from "@tauri-apps/api/event";
 import { confirm, open } from "@tauri-apps/plugin-dialog";
 import {
@@ -23,6 +31,7 @@ import {
   type Kind,
   type Sort,
 } from "./api";
+import { BackButton } from "./components/BackButton";
 import { ContextMenu } from "./components/ContextMenu";
 import { DataDialog } from "./components/DataDialog";
 import { MissingFiles } from "./components/MissingFiles";
@@ -47,9 +56,13 @@ import {
   plural,
   type FolderNode,
 } from "./folders";
+import { isStep, samePlace, type Place } from "./places";
+import { findUpdate, rememberUpdate } from "./updates";
 import { entryKey, folderKey, photoKey, toTargets, type Selection } from "./selection";
 
 const REFRESH_MS = 1000;
+const MAX_PAST = 100;
+const MOUSE_BACK = 3;
 const NOTHING: Selection = new Set();
 const NO_FILTER: Filter = { tagIds: [], matchAll: true, kind: "all" };
 const KINDS: Record<Kind, string> = {
@@ -96,7 +109,9 @@ export default function App() {
   );
   const [missingCount, setMissingCount] = useState(0);
   /** The page that is shown instead of a folder. */
-  const [page, setPage] = useState<"missing" | "tags" | null>(null);
+  const [page, setPage] = useState<Place["page"]>(null);
+  /** What was open before, to go back to. */
+  const [past, setPast] = useState<Place[]>([]);
   const showsMissing = page === "missing";
   const [missingFiles, setMissingFiles] = useState<MissingFile[] | null>(null);
   /** What to choose a playlist for. */
@@ -123,6 +138,8 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   // Bumped whenever the library changed, to load it again.
   const [version, setVersion] = useState(0);
+  /** A newer version of pixtag, only the first time it is seen. */
+  const [update, setUpdate] = useState<string | null>(null);
   /** When the last load ended. Infinity while a refresh is under way. */
   const lastRefresh = useRef(0);
   const refresh = useCallback(() => setVersion((v) => v + 1), []);
@@ -191,6 +208,21 @@ export default function App() {
     return () => void stop.then((unlisten) => unlisten());
   }, []);
 
+  // Once per start. Without a connection there is simply nothing to tell.
+  useEffect(() => {
+    let stale = false;
+    findUpdate()
+      .then((version) => {
+        if (stale || !version) return;
+        setUpdate(version);
+        rememberUpdate(version);
+      })
+      .catch(() => {});
+    return () => {
+      stale = true;
+    };
+  }, []);
+
   /** Catches up with changes on disk, only speaking up if there were any. */
   const catchUp = useEffectEvent(async (ids: number[]) => {
     setOutdated([]);
@@ -232,36 +264,53 @@ export default function App() {
     }
   }
 
-  const openFolder = (id: number | null) => {
-    setPlaylistId(null);
-    setPage(null);
-    setSelected(id);
+  const place: Place = { folder: selected, playlist: playlistId, page, tagIds: filter.tagIds };
+
+  const show = (next: Place) => {
+    setSelected(next.folder);
+    setPlaylistId(next.playlist);
+    setPage(next.page);
+    setFilter((filter) => ({ ...filter, tagIds: next.tagIds }));
     setSelection(NOTHING);
     setKeep([]);
   };
+
+  /** Opens something else, and remembers what was open if that is worth going back to. */
+  const go = (change: Partial<Place>) => {
+    const next = { ...place, ...change };
+    if (isStep(place, next)) setPast((past) => [...past, place].slice(-MAX_PAST));
+    show(next);
+  };
+
+  /** Whether what was open is still there. */
+  const exists = ({ folder, playlist, page }: Place) => {
+    if (page) return true;
+    if (playlist !== null) return playlists.some(({ id }) => id === playlist);
+    return folder === null || Boolean(folders?.some(({ id }) => id === folder));
+  };
+  const before = past.findLastIndex((other) => !samePlace(other, place) && exists(other));
+  const goBack = () => {
+    if (before < 0) return;
+    setPast(past.slice(0, before));
+    show(past[before]);
+  };
+  const backButton = <BackButton onClick={before < 0 ? null : goBack} />;
+
+  const openFolder = (id: number | null) => go({ folder: id, playlist: null, page: null });
 
   const openPlaylist = (id: number) => {
-    setPlaylistId(id);
-    setPage(null);
     setLastViewed(null);
-    setSelection(NOTHING);
-    setKeep([]);
+    go({ playlist: id, page: null });
   };
 
-  const openPage = (page: "missing" | "tags") => {
-    setPlaylistId(null);
-    setPage(page);
-    setSelection(NOTHING);
-    setKeep([]);
-  };
+  const openPage = (page: Place["page"]) => go({ playlist: null, page });
 
   const changeFilter = (next: Filter) => {
-    setPlaylistId(null);
-    setPage(null);
     setFilter(next);
-    setSelection(NOTHING);
-    setKeep([]);
+    go({ playlist: null, page: null, tagIds: next.tagIds });
   };
+
+  const clearTags = () => go({ tagIds: [] });
 
   const changeSort = (next: Sort) => {
     setSort(next);
@@ -269,10 +318,7 @@ export default function App() {
   };
 
   /** Opens a folder to see everything in it, even if only the folder is tagged. */
-  const browse = (id: number) => {
-    openFolder(id);
-    changeFilter({ ...filter, tagIds: [] });
-  };
+  const browse = (id: number) => go({ folder: id, tagIds: [] });
 
   const scan = async (id: number) => describeScan(await api.scanFolder(id, true));
 
@@ -281,8 +327,8 @@ export default function App() {
       const path = await open({ directory: true, title: "Add a folder of photos or videos" });
       if (!path) return null;
       const id = await api.addFolder(path);
-      openFolder(id);
-      changeFilter(NO_FILTER);
+      setFilter(NO_FILTER);
+      go({ folder: id, playlist: null, page: null, tagIds: [] });
       return scan(id);
     });
 
@@ -451,27 +497,55 @@ export default function App() {
     const files = filesIn(targets);
     if (files.length === 0) return setTagging(targets);
     const items = [
-      { label: "Edit tags", hint: "T", run: () => setTagging(targets) },
-      { label: "Add to playlist", hint: "A", run: () => setAdding(files) },
+      { icon: <TagIcon />, label: "Edit tags", hint: "T", run: () => setTagging(targets) },
+      { icon: <QueueIcon />, label: "Add to playlist", hint: "A", run: () => setAdding(files) },
     ];
     setMenu({ x, y, items });
   };
   const openTagMenu = (tag: Tag, x: number, y: number) => {
     const items = [
-      { label: "Rename or merge", run: () => setNaming({ tag }) },
-      { label: "Delete", run: () => void deleteTag(tag) },
+      { icon: <PencilSimpleIcon />, label: "Rename or merge", run: () => setNaming({ tag }) },
+      { icon: <TrashIcon />, label: "Delete", run: () => void deleteTag(tag) },
     ];
     setMenu({ x, y, items });
   };
   const chosenFiles = filesIn(chosen);
 
+  const closeViewer = () => {
+    setLastViewed(viewing);
+    setViewing(null);
+    setViewerNotice(null);
+    setKeep([]);
+  };
+
+  /** The back button of a mouse, or Alt+Left. */
+  const goBackAnywhere = () => {
+    if (editor || renaming || adding || naming || menu || locating) return;
+    if (viewed) closeViewer();
+    else goBack();
+  };
+
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
+    // Such as the key that has just closed the viewer.
+    if (event.defaultPrevented) return;
+    if (event.altKey && event.key === "ArrowLeft") {
+      event.preventDefault();
+      if (!event.repeat) goBackAnywhere();
+      return;
+    }
     if (editor || renaming || adding || naming || menu || viewed || locating) return;
     if (event.altKey) return;
-    // These pages have their own buttons for everything.
-    if (playlistId !== null || page) return;
     const key = event.key.toLowerCase();
     const ctrl = event.ctrlKey || event.metaKey;
+    // Escape clears the selection first, and closes an open list by itself.
+    const inList = event.target instanceof HTMLSelectElement;
+    if (!ctrl && (key === "backspace" || (key === "escape" && chosen.size === 0 && !inList))) {
+      event.preventDefault();
+      if (!event.repeat) goBack();
+      return;
+    }
+    // These pages have their own buttons for everything else.
+    if (playlistId !== null || page) return;
     const tile = document.activeElement?.closest<HTMLElement>("[data-key]")?.dataset.key;
     if (ctrl && key === "a" && photos) {
       setSelection(new Set(photos.map((photo) => photoKey(photo.id))));
@@ -492,10 +566,20 @@ export default function App() {
     }
     event.preventDefault();
   });
+  const onMouseUp = useEffectEvent((event: MouseEvent) => {
+    if (event.button !== MOUSE_BACK) return;
+    event.preventDefault();
+    goBackAnywhere();
+  });
   useEffect(() => {
     const key = (event: KeyboardEvent) => onKeyDown(event);
+    const mouse = (event: MouseEvent) => onMouseUp(event);
     window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
+    window.addEventListener("mouseup", mouse);
+    return () => {
+      window.removeEventListener("keydown", key);
+      window.removeEventListener("mouseup", mouse);
+    };
   }, []);
 
   const editor = tagging && describeTargets(tagging, folders ?? [], listed ?? []);
@@ -504,6 +588,7 @@ export default function App() {
 
   const renameButton = folder && photos && photos.length > 0 && (
     <button title="Rename files in this folder (F2)" disabled={busy} onClick={startRename}>
+      <PencilSimpleIcon />
       Rename
     </button>
   );
@@ -523,6 +608,7 @@ export default function App() {
           tags={tags}
           filter={filter}
           onFilter={changeFilter}
+          onClearTags={clearTags}
           playlists={playlists}
           playlist={playlistId}
           onPlaylist={openPlaylist}
@@ -533,11 +619,15 @@ export default function App() {
           onManageTags={() => openPage("tags")}
           onTagMenu={openTagMenu}
           onData={() => setLocating(true)}
+          update={update}
+          onUpdate={() => api.openDownloads().catch((e) => setError(String(e)))}
+          onHideUpdate={() => setUpdate(null)}
         />
         <main>
           {showsMissing ? (
             missingFiles ? (
               <MissingFiles
+                back={backButton}
                 files={missingFiles}
                 busy={busy}
                 tagNames={tagNames}
@@ -547,11 +637,17 @@ export default function App() {
               <div className="empty" />
             )
           ) : page === "tags" ? (
-            <TagsPage tags={tags} onRename={(tag) => setNaming({ tag })} onDelete={deleteTag} />
+            <TagsPage
+              back={backButton}
+              tags={tags}
+              onRename={(tag) => setNaming({ tag })}
+              onDelete={deleteTag}
+            />
           ) : playlistId !== null ? (
             playlist && items ? (
               <PlaylistView
                 key={playlistId}
+                back={backButton}
                 playlist={playlist}
                 items={items}
                 onPlay={play}
@@ -580,6 +676,7 @@ export default function App() {
           ) : (
             <>
               <header>
+                {backButton}
                 {trail.slice(0, -1).map((folder) => (
                   <span className="crumb" key={folder.id}>
                     <button onClick={() => openFolder(folder.id)}>{folder.name}</button>
@@ -604,6 +701,7 @@ export default function App() {
                     <>
                       <span>{chosen.size.toLocaleString()} selected</span>
                       <button title="Tag the selection (T)" onClick={() => setTagging([...chosen])}>
+                        <TagIcon />
                         Edit tags
                       </button>
                       {chosenFiles.length > 0 && (
@@ -611,6 +709,7 @@ export default function App() {
                           title="Add the selected photos and videos to a playlist (A)"
                           onClick={() => setAdding(chosenFiles)}
                         >
+                          <QueueIcon />
                           Add to playlist
                         </button>
                       )}
@@ -619,17 +718,20 @@ export default function App() {
                         title="Clear the selection (Esc)"
                         onClick={() => setSelection(NOTHING)}
                       >
+                        <XIcon />
                         Clear
                       </button>
                     </>
                   ) : filtering ? (
-                    <button onClick={() => changeFilter({ ...filter, tagIds: [] })}>
+                    <button onClick={clearTags}>
+                      <XIcon />
                       Clear filter
                     </button>
                   ) : (
                     selected !== null && (
                       <>
                         <button onClick={() => setTagging([folderKey(selected)])}>
+                          <TagIcon />
                           Tag this folder
                         </button>
                         {renameButton}
@@ -685,11 +787,19 @@ export default function App() {
                           copied.
                         </p>
                         <button className="primary" disabled={busy} onClick={addFolder}>
+                          <FolderPlusIcon />
                           Add folder
                         </button>
                       </>
                     ) : filtering ? (
-                      photos && <p>Nothing in here is tagged {filterText}.</p>
+                      photos && (
+                        <>
+                          <p>Nothing in here is tagged {filterText}.</p>
+                          <button className="primary" onClick={clearTags}>
+                            Clear filter
+                          </button>
+                        </>
+                      )
                     ) : (
                       !busy &&
                       photos && (
@@ -724,12 +834,7 @@ export default function App() {
             setViewing(photo);
             setViewerNotice(null);
           }}
-          onClose={() => {
-            setLastViewed(viewing);
-            setViewing(null);
-            setViewerNotice(null);
-            setKeep([]);
-          }}
+          onClose={closeViewer}
         />
       )}
       {editor && (

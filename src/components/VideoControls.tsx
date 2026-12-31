@@ -1,4 +1,5 @@
 import { useEffect, useReducer, type MouseEvent } from "react";
+import { SpeakerHighIcon, SpeakerXIcon } from "@phosphor-icons/react";
 import { formatDuration } from "../folders";
 import type { Loop } from "../queue";
 import { VR_MODES, type Look } from "../vr";
@@ -81,10 +82,7 @@ export function VideoControls(props: Props) {
         title={silent ? "Unmute (M)" : "Mute (M)"}
         onClick={() => toggleMute(video)}
       >
-        <svg viewBox="0 0 16 16" aria-hidden="true">
-          <path d="M1 5.5h3L8 2v12l-4-3.5H1z" />
-          <path className="line" d={silent ? "m10.5 6 4 4m0-4-4 4" : "M10.5 5.5a4 4 0 0 1 0 5"} />
-        </svg>
+        {silent ? <SpeakerXIcon /> : <SpeakerHighIcon />}
       </button>
       <input
         className="volume"

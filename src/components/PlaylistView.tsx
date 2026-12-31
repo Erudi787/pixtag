@@ -1,4 +1,5 @@
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import { PencilSimpleIcon, PlayIcon, ShuffleIcon, TrashIcon, XIcon } from "@phosphor-icons/react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import type { Playlist, PlaylistItem } from "../api";
 import { countFiles, folderName, formatDuration, parentPath } from "../folders";
@@ -7,6 +8,7 @@ import { ReorderList, type ListControl } from "./ReorderList";
 const ROW = 60;
 
 interface Props {
+  back: ReactNode;
   playlist: Playlist;
   items: PlaylistItem[];
   /** Plays from an item, or from the start or a random one if there is none. */
@@ -21,7 +23,7 @@ interface Props {
 
 /** Shows what is in a playlist in order, to play, move and remove them. */
 export function PlaylistView(props: Props) {
-  const { playlist, items, onPlay, onReorder, onRemove, onRename, onDelete, reveal } = props;
+  const { back, playlist, items, onPlay, onReorder, onRemove, onRename, onDelete, reveal } = props;
   /** An order that is not saved and loaded again yet. */
   const [draft, setDraft] = useState<{ of: PlaylistItem[]; order: PlaylistItem[] } | null>(null);
   const shown = draft?.of === items ? draft.order : items;
@@ -45,6 +47,7 @@ export function PlaylistView(props: Props) {
   return (
     <div className="page playlist" ref={root}>
       <header>
+        {back}
         <h1>{playlist.name}</h1>
         <span className="summary">
           {countFiles(items)}
@@ -53,9 +56,16 @@ export function PlaylistView(props: Props) {
           {playlist.missing > 0 && `, ${playlist.missing.toLocaleString()} missing`}
         </span>
         <span className="header-actions">
-          <button onClick={onRename}>Rename</button>
-          <button onClick={onDelete}>Delete</button>
+          <button onClick={onRename}>
+            <PencilSimpleIcon />
+            Rename
+          </button>
+          <button onClick={onDelete}>
+            <TrashIcon />
+            Delete
+          </button>
           <button disabled={items.length < 2} onClick={() => onPlay(null, true)}>
+            <ShuffleIcon />
             Shuffle
           </button>
           <button
@@ -63,6 +73,7 @@ export function PlaylistView(props: Props) {
             disabled={items.length === 0}
             onClick={() => onPlay(null, false)}
           >
+            <PlayIcon weight="fill" />
             Play
           </button>
         </span>
@@ -113,7 +124,7 @@ export function PlaylistView(props: Props) {
                 title="Remove from the playlist"
                 onClick={() => onRemove(item)}
               >
-                ×
+                <XIcon size={14} />
               </button>
             </>
           )}

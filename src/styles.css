@@ -45,6 +45,18 @@ button {
   border-radius: 6px;
 }
 
+/* Next to text. Classes that lay out their own content win over this. */
+:where(button:has(> svg)) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+button > svg {
+  flex: none;
+}
+
 button:disabled {
   opacity: 0.5;
 }
@@ -105,10 +117,7 @@ button:disabled {
 }
 
 .twisty svg {
-  width: 10px;
-  fill: none;
-  stroke: var(--muted);
-  stroke-width: 1.5;
+  color: var(--muted);
 }
 
 .twisty[aria-expanded="true"] svg {
@@ -120,8 +129,19 @@ button:disabled {
   min-width: 0;
   height: 100%;
   padding: 0;
-  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 7px;
   text-align: left;
+}
+
+.folder-name svg {
+  color: var(--muted);
+}
+
+.folder-name span {
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -186,6 +206,14 @@ button:disabled {
   padding: 2px 8px;
   color: var(--muted);
   font-size: 12px;
+}
+
+.tag-filter-head button {
+  padding: 2px 6px;
+}
+
+.tag-filter-head [role="group"] {
+  white-space: nowrap;
 }
 
 .tag-filter-head button:hover,
@@ -265,6 +293,24 @@ button:disabled {
   background: var(--hover);
 }
 
+.update {
+  display: flex;
+  margin-top: 8px;
+}
+
+.update button {
+  padding: 6px 10px;
+}
+
+.update button:first-child {
+  flex: 1;
+  justify-content: flex-start;
+}
+
+.update button:hover {
+  background: var(--hover);
+}
+
 .data-button {
   padding: 7px;
   color: var(--muted);
@@ -286,10 +332,20 @@ main {
 
 header {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 10px;
   padding: 12px 16px;
   border-bottom: 1px solid var(--line);
+}
+
+.back {
+  flex: none;
+  margin: -4px -2px -4px -8px;
+  padding: 6px;
+}
+
+.back:hover:enabled {
+  background: var(--hover);
 }
 
 h1 {
@@ -387,11 +443,6 @@ h1 {
   border-radius: 4px;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
-}
-
-.video-mark svg {
-  width: 9px;
-  fill: currentcolor;
 }
 
 .photo-tile:hover img {
@@ -515,7 +566,7 @@ progress {
 .header-actions {
   display: flex;
   flex: none;
-  align-items: baseline;
+  align-items: center;
   gap: 4px;
   margin-left: auto;
 }
@@ -549,6 +600,10 @@ progress {
   .header-actions {
     flex: initial;
     row-gap: 12px;
+  }
+
+  .header-actions svg {
+    display: none;
   }
 }
 
@@ -594,10 +649,7 @@ progress {
 }
 
 .check svg {
-  width: 14px;
-  fill: none;
-  stroke: #fff;
-  stroke-width: 2;
+  color: #fff;
   visibility: hidden;
 }
 
@@ -898,11 +950,7 @@ progress {
 
 .grip svg {
   display: block;
-  width: 10px;
-  fill: none;
-  stroke: var(--muted);
-  stroke-linecap: round;
-  stroke-width: 2.5;
+  color: var(--muted);
 }
 
 .reorder-list img,
@@ -1167,9 +1215,14 @@ progress {
 
 .menu button {
   display: flex;
-  justify-content: space-between;
-  gap: 24px;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
   padding: 6px 10px;
+}
+
+.menu button .count {
+  margin-left: auto;
 }
 
 .menu button:focus {
@@ -1229,7 +1282,9 @@ progress {
 }
 
 .zoom {
+  display: flex;
   flex: none;
+  align-items: center;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1351,16 +1406,7 @@ progress {
 
 .video-controls svg {
   display: block;
-  width: 16px;
   margin: auto;
-  fill: currentcolor;
-}
-
-.video-controls .line {
-  fill: none;
-  stroke: currentcolor;
-  stroke-linecap: round;
-  stroke-width: 1.5;
 }
 
 .video-controls input {
@@ -1449,7 +1495,8 @@ progress {
 /* The keyboard and the mute button still set the volume. */
 @media (width < 760px) {
   .volume,
-  .position span {
+  .position span,
+  .viewer-bar > button svg {
     display: none;
   }
 }
@@ -1490,10 +1537,7 @@ progress {
 }
 
 .step svg {
-  width: 10px;
-  fill: none;
-  stroke: #fff;
-  stroke-width: 2;
+  color: #fff;
 }
 
 .viewer[data-fullscreen] .viewer-bar {
@@ -1606,18 +1650,6 @@ progress {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.loop {
-  position: relative;
-}
-
-.loop span {
-  position: absolute;
-  right: 3px;
-  bottom: 1px;
-  font-size: 10px;
-  font-weight: 700;
 }
 
 .toast {

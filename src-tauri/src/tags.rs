@@ -64,35 +64,21 @@ impl Library {
         Ok(tags)
     }
 
-    /// Adds a tag to every target, creating it if needed. A name that differs
-    /// from an existing tag only by case means that tag.
-    pub fn add_tag(&self, targets: &Targets, name: &str) -> Result<()> {
-        let name = usable_name(name)?;
+    /// Adds tags to every target, creating them if needed. A name that differs
+    /// from an existing tag only by case means that tag. Adds all of them or none.
+    pub fn add_tags(&self, targets: &Targets, names: &[String]) -> Result<()> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
-        let tag_id = match find_tag(&tx, &name)? {
-            Some(id) => id,
-            None => {
-                tx.execute("INSERT INTO tags(name) VALUES (?1)", [&name])?;
-                tx.last_insert_rowid()
-            }
-        };
-        let mut added = 0;
-        for (table, column, source, ids) in tables(targets) {
-            // Selecting the id skips anything that was deleted in the meantime.
-            let mut insert = tx.prepare(&format!(
-                "INSERT INTO {table}({column}, tag_id) SELECT id, ?2 FROM {source} WHERE id = ?1
-                 ON CONFLICT DO NOTHING"
-            ))?;
-            for id in ids {
-                added += insert.execute(params![id, tag_id])?;
-            }
-        }
-        if added == 0 {
-            delete_if_unused(&tx, tag_id)?;
+        for name in names {
+            add_tag(&tx, targets, &usable_name(name)?)?;
         }
         tx.commit()?;
         Ok(())
+    }
+
+    #[cfg(test)]
+    pub fn add_tag(&self, targets: &Targets, name: &str) -> Result<()> {
+        self.add_tags(targets, &[name.to_owned()])
     }
 
     /// Takes a tag off every target. A tag nothing uses any more is deleted, so
@@ -160,6 +146,31 @@ impl Library {
             .execute("DELETE FROM tags WHERE id = ?1", [id])?;
         Ok(())
     }
+}
+
+fn add_tag(conn: &Connection, targets: &Targets, name: &str) -> Result<()> {
+    let tag_id = match find_tag(conn, name)? {
+        Some(id) => id,
+        None => {
+            conn.execute("INSERT INTO tags(name) VALUES (?1)", [name])?;
+            conn.last_insert_rowid()
+        }
+    };
+    let mut added = 0;
+    for (table, column, source, ids) in tables(targets) {
+        // Selecting the id skips anything that was deleted in the meantime.
+        let mut insert = conn.prepare(&format!(
+            "INSERT INTO {table}({column}, tag_id) SELECT id, ?2 FROM {source} WHERE id = ?1
+             ON CONFLICT DO NOTHING"
+        ))?;
+        for id in ids {
+            added += insert.execute(params![id, tag_id])?;
+        }
+    }
+    if added == 0 {
+        delete_if_unused(conn, tag_id)?;
+    }
+    Ok(())
 }
 
 fn usable_name(name: &str) -> Result<String> {

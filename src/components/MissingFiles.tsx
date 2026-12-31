@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, type ReactNode } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { MissingFile } from "../api";
@@ -7,6 +7,7 @@ import { countFiles, parentPath } from "../folders";
 const ROW = 60;
 
 interface Props {
+  back: ReactNode;
   files: MissingFile[];
   busy: boolean;
   /** Names of the given tags. */
@@ -15,7 +16,7 @@ interface Props {
 }
 
 /** Lists files that are gone from the library's folders, to give up on them. */
-export function MissingFiles({ files, busy, tagNames, onForget }: Props) {
+export function MissingFiles({ back, files, busy, tagNames, onForget }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const virtualizer = useVirtualizer({
     count: files.length,
@@ -28,6 +29,7 @@ export function MissingFiles({ files, busy, tagNames, onForget }: Props) {
   return (
     <div className="page">
       <header>
+        {back}
         <h1>Missing files</h1>
         <span className="summary">{countFiles(files)}</span>
         <span className="header-actions">

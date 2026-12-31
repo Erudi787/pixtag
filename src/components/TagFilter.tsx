@@ -4,6 +4,8 @@ interface Props {
   tags: Tag[];
   filter: Filter;
   onChange: (filter: Filter) => void;
+  /** Unticks every tag. */
+  onClear: () => void;
   /** Opens what a right-click offers for a tag. */
   onMenu: (tag: Tag, x: number, y: number) => void;
   /** Whether the page with all tags is open. */
@@ -12,7 +14,7 @@ interface Props {
 }
 
 /** Lists the tags in the open folder, to show only what has the chosen ones. */
-export function TagFilter({ tags, filter, onChange, onMenu, managing, onManage }: Props) {
+export function TagFilter({ tags, filter, onChange, onClear, onMenu, managing, onManage }: Props) {
   const active = new Set(filter.tagIds);
   const listed = tags.filter((tag) => tag.usesHere > 0 || active.has(tag.id));
   if (listed.length === 0) return null;
@@ -40,6 +42,11 @@ export function TagFilter({ tags, filter, onChange, onMenu, managing, onManage }
               </button>
             ))}
           </span>
+        )}
+        {active.size > 0 && (
+          <button title="Untick all tags" onClick={onClear}>
+            Clear
+          </button>
         )}
         <button aria-pressed={managing} title="Rename, merge and delete tags" onClick={onManage}>
           Manage

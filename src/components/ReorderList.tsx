@@ -7,6 +7,7 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
+import { DotsSixVerticalIcon } from "@phosphor-icons/react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 
 /** Dragging this close to the edge of the list scrolls it. */
@@ -139,9 +140,7 @@ export function ReorderList<T>(props: Props<T>) {
                   virtualizer.scrollToIndex(Math.max(0, index + step));
                 }}
               >
-                <svg viewBox="0 0 10 16" aria-hidden="true">
-                  <path d="M3 3h.01M7 3h.01M3 8h.01M7 8h.01M3 13h.01M7 13h.01" />
-                </svg>
+                <DotsSixVerticalIcon weight="bold" />
               </button>
               {props.children(item, index)}
             </li>

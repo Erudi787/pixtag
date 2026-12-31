@@ -159,7 +159,7 @@ export const api = {
   photoDetails: (id: number) => invoke<PhotoDetails>("photo_details", { id }),
   /** Counts uses in this folder, or null for the whole library. */
   listTags: (folderId: number | null) => invoke<Tag[]>("list_tags", { folderId }),
-  addTag: (targets: Targets, name: string) => invoke<void>("add_tag", { targets, name }),
+  addTags: (targets: Targets, names: string[]) => invoke<void>("add_tags", { targets, names }),
   removeTag: (targets: Targets, tagId: number) => invoke<void>("remove_tag", { targets, tagId }),
   /** Fails if another tag has that name. */
   renameTag: (id: number, name: string) => invoke<void>("rename_tag", { id, name }),
@@ -193,6 +193,7 @@ export const api = {
   renamePhotos: (renames: Rename[]) => invoke<Renamed>("rename_photos", { renames }),
   lastRename: (folderId: number) => invoke<Renamed | null>("last_rename", { folderId }),
   undoRename: (batch: number) => invoke<number>("undo_rename", { batch }),
+  openDownloads: () => invoke<void>("open_downloads"),
   openInDefaultApp: (id: number) => invoke<void>("open_in_default_app", { id }),
   addFolder: (path: string) => invoke<number>("add_folder", { path }),
   removeFolder: (id: number) => invoke<void>("remove_folder", { id }),

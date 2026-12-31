@@ -1,7 +1,10 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { XIcon } from "@phosphor-icons/react";
 import { api, type Tag, type Targets } from "../api";
 
 const MAX_SUGGESTIONS = 8;
+/** Not a comma, which can be part of a tag, such as "Paris, France". */
+const SEPARATOR = ";";
 
 interface Props {
   /** What is being tagged, such as "3 photos". */
@@ -37,11 +40,16 @@ export function TagEditor({ title, targets, current, tags, dark, onChanged, onCl
   for (const id of current.flat()) uses.set(id, (uses.get(id) ?? 0) + 1);
   const applied = tags.filter((tag) => uses.has(tag.id));
 
-  const typed = text.trim().toLowerCase();
+  // Several can be typed at once. Suggestions are for the one being typed.
+  const names = splitNames(text);
+  const split = text.lastIndexOf(SEPARATOR) + 1;
+  const earlier = splitNames(text.slice(0, split));
+  const typed = text.slice(split).trim().toLowerCase();
   const suggestions = tags
     // Some tags are only kept for folders that were removed.
     .filter((tag) => tag.uses > 0 && uses.get(tag.id) !== current.length)
     .filter((tag) => tag.name.toLowerCase().includes(typed))
+    .filter((tag) => !earlier.some((name) => name.toLowerCase() === tag.name.toLowerCase()))
     .sort((a, b) => rank(a, typed) - rank(b, typed) || b.uses - a.uses)
     .slice(0, MAX_SUGGESTIONS);
 
@@ -57,12 +65,23 @@ export function TagEditor({ title, targets, current, tags, dark, onChanged, onCl
     }
   }
 
-  async function add(name: string) {
-    if (await change(api.addTag(targets, name))) {
+  async function add(names: string[]) {
+    const added = await change(api.addTags(targets, names));
+    if (added) {
       setText("");
       setActive(-1);
     }
     input.current?.focus();
+    return added;
+  }
+
+  /** What was typed, with the highlighted suggestion in place of the last one. */
+  const chosen = suggestions[active];
+  const entered = chosen ? [...earlier, chosen.name] : names;
+
+  /** Closes the window, adding what is still in the input first. */
+  async function finish() {
+    if (entered.length === 0 || (await add(entered))) onClose();
   }
 
   async function remove(tag: Tag) {
@@ -75,8 +94,7 @@ export function TagEditor({ title, targets, current, tags, dark, onChanged, onCl
     if (event.nativeEvent.isComposing) return;
     if (event.key === "Enter") {
       event.preventDefault();
-      const name = suggestions[active]?.name ?? text;
-      if (name.trim()) void add(name);
+      if (entered.length > 0) void add(entered);
       else onClose();
     } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
@@ -106,12 +124,12 @@ export function TagEditor({ title, targets, current, tags, dark, onChanged, onCl
                 <li key={tag.id} className="tag" data-partial={partial || undefined}>
                   <span>{tag.name}</span>
                   {partial && (
-                    <button title={`Add "${tag.name}" to all`} onClick={() => add(tag.name)}>
+                    <button title={`Add "${tag.name}" to all`} onClick={() => add([tag.name])}>
                       {count} of {current.length}
                     </button>
                   )}
                   <button aria-label={`Remove ${tag.name}`} onClick={() => remove(tag)}>
-                    ×
+                    <XIcon size={12} />
                   </button>
                 </li>
               );
@@ -121,12 +139,12 @@ export function TagEditor({ title, targets, current, tags, dark, onChanged, onCl
         <input
           ref={input}
           value={text}
-          maxLength={60}
-          placeholder="Add a tag"
+          maxLength={600}
+          placeholder="Add tags, such as beach; summer"
           spellCheck={false}
           autoComplete="off"
           role="combobox"
-          aria-label="Add a tag"
+          aria-label="Add tags, separated by semicolons"
           aria-expanded={suggestions.length > 0}
           aria-controls={`${id}-list`}
           aria-activedescendant={active >= 0 ? `${id}-${active}` : undefined}
@@ -144,7 +162,7 @@ export function TagEditor({ title, targets, current, tags, dark, onChanged, onCl
               role="option"
               aria-selected={i === active}
               onPointerDown={(event) => event.preventDefault()}
-              onClick={() => add(tag.name)}
+              onClick={() => add([...earlier, tag.name])}
             >
               <span>{tag.name}</span>
               <span className="count">{tag.uses.toLocaleString()}</span>
@@ -158,11 +176,18 @@ export function TagEditor({ title, targets, current, tags, dark, onChanged, onCl
         )}
         <div className="tag-editor-end">
           <span>Enter adds what you typed</span>
-          <button onClick={onClose}>Done</button>
+          <button onClick={finish}>Done</button>
         </div>
       </div>
     </dialog>
   );
+}
+
+function splitNames(text: string): string[] {
+  return text
+    .split(SEPARATOR)
+    .map((name) => name.trim())
+    .filter(Boolean);
 }
 
 /** Exact matches first, then names starting with what was typed. */

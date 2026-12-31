@@ -110,6 +110,13 @@ async fn photo_details(state: State<'_, LibraryState>, id: i64) -> CommandResult
     run_on_library(state, move |library| library.photo_details(id)).await
 }
 
+/// Opens the page to download the newest version from, in the browser.
+#[tauri::command]
+async fn open_downloads() -> CommandResult<()> {
+    open::that_detached("https://github.com/Erudi787/pixtag/releases/latest")
+        .map_err(|e| e.to_string())
+}
+
 /// Opens a file from the library in whichever program Windows uses for it.
 #[tauri::command]
 async fn open_in_default_app(state: State<'_, LibraryState>, id: i64) -> CommandResult<()> {
@@ -128,12 +135,12 @@ async fn list_tags(
 }
 
 #[tauri::command]
-async fn add_tag(
+async fn add_tags(
     state: State<'_, LibraryState>,
     targets: Targets,
-    name: String,
+    names: Vec<String>,
 ) -> CommandResult<()> {
-    run_on_library(state, move |library| library.add_tag(&targets, &name)).await
+    run_on_library(state, move |library| library.add_tags(&targets, &names)).await
 }
 
 #[tauri::command]
@@ -508,9 +515,10 @@ pub fn run() {
             list_folders,
             list_photos,
             photo_details,
+            open_downloads,
             open_in_default_app,
             list_tags,
-            add_tag,
+            add_tags,
             remove_tag,
             rename_tag,
             merge_tags,

@@ -1,10 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 interface Props {
   x: number;
   y: number;
   /** The hint is the key that does the same, if any. */
-  items: { label: string; hint?: string; run: () => void }[];
+  items: { icon: ReactNode; label: string; hint?: string; run: () => void }[];
   onClose: () => void;
 }
 
@@ -51,7 +51,7 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
         buttons[(from + step + buttons.length) % buttons.length].focus();
       }}
     >
-      {items.map(({ label, hint, run }) => (
+      {items.map(({ icon, label, hint, run }) => (
         <button
           key={label}
           role="menuitem"
@@ -61,6 +61,7 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
             run();
           }}
         >
+          {icon}
           <span>{label}</span>
           {hint && <span className="count">{hint}</span>}
         </button>

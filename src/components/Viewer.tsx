@@ -7,6 +7,18 @@ import {
   type MouseEvent,
   type PointerEvent,
 } from "react";
+import {
+  ArrowLeftIcon,
+  CaretLeftIcon,
+  CaretRightIcon,
+  CornersInIcon,
+  CornersOutIcon,
+  InfoIcon,
+  MinusIcon,
+  PlusIcon,
+  QueueIcon,
+  TagIcon,
+} from "@phosphor-icons/react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, type Photo } from "../api";
@@ -350,6 +362,8 @@ export function Viewer(props: Props) {
 
   /** The slide on which the key that is down now was pressed. */
   const pressedOn = useRef<string | null>(null);
+  const goBack = () => (fullscreen ? setFullscreen(false) : onClose());
+
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (!event.repeat) pressedOn.current = slideKey(photo);
     if (paused || event.ctrlKey || event.metaKey || event.altKey) return;
@@ -411,7 +425,8 @@ export function Viewer(props: Props) {
       t: onTag,
       f: () => !event.repeat && setFullscreen(!fullscreen),
       F11: () => !event.repeat && setFullscreen(!fullscreen),
-      Escape: () => (fullscreen ? setFullscreen(false) : onClose()),
+      Escape: goBack,
+      Backspace: () => !event.repeat && goBack(),
     };
     const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
     const action = actions[key];
@@ -501,7 +516,10 @@ export function Viewer(props: Props) {
       tabIndex={-1}
     >
       <div className="viewer-bar" onClick={takeKeysBack}>
-        <button onClick={onClose}>Back</button>
+        <button title="Back (Esc or Backspace)" onClick={onClose}>
+          <ArrowLeftIcon />
+          Back
+        </button>
         <h2 title={photo.path}>{photo.name}</h2>
         <span className="position" title={playlist?.name}>
           {playlist && <span>{playlist.name}: </span>}
@@ -509,7 +527,7 @@ export function Viewer(props: Props) {
         </span>
         <span className="zoom">
           <button aria-label="Zoom out" onClick={() => zoom((s) => s / ZOOM_STEP)}>
-            −
+            <MinusIcon />
           </button>
           <button
             title={
@@ -526,14 +544,16 @@ export function Viewer(props: Props) {
             {Math.round((vr ? AHEAD.fov / look.fov : shown.scale / actual) * 100)}%
           </button>
           <button aria-label="Zoom in" onClick={() => zoom((s) => s * ZOOM_STEP)}>
-            +
+            <PlusIcon />
           </button>
         </span>
         <button title={tags.join(", ") || "Add tags (T)"} onClick={onTag}>
+          <TagIcon />
           Tags{tags.length > 0 && ` (${tags.length})`}
         </button>
         <button title="Add to a playlist (A)" onClick={onAdd}>
-          + Playlist
+          <PlusIcon />
+          Playlist
         </button>
         {playlist && (
           <button
@@ -541,6 +561,7 @@ export function Viewer(props: Props) {
             title="What plays next (Q)"
             onClick={() => togglePanel("queue")}
           >
+            <QueueIcon />
             Queue
           </button>
         )}
@@ -549,6 +570,7 @@ export function Viewer(props: Props) {
           title="Info (I)"
           onClick={() => togglePanel("info")}
         >
+          <InfoIcon />
           Info
         </button>
         <button
@@ -556,6 +578,7 @@ export function Viewer(props: Props) {
           title="Full screen (F)"
           onClick={() => setFullscreen(!fullscreen)}
         >
+          {fullscreen ? <CornersInIcon /> : <CornersOutIcon />}
           Full screen
         </button>
       </div>
@@ -799,9 +822,7 @@ function Step(props: { label: string; side: "left" | "right"; onClick: () => voi
       onDoubleClick={(event) => event.stopPropagation()}
       onPointerDown={(event) => event.stopPropagation()}
     >
-      <svg viewBox="0 0 10 16" aria-hidden="true">
-        <path d={props.side === "left" ? "M8 2 2 8l6 6" : "M2 2l6 6-6 6"} />
-      </svg>
+      {props.side === "left" ? <CaretLeftIcon size={20} /> : <CaretRightIcon size={20} />}
     </button>
   );
 }

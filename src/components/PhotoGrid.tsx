@@ -6,6 +6,7 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
+import { CheckIcon, PlayIcon } from "@phosphor-icons/react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { Photo } from "../api";
@@ -189,9 +190,7 @@ function Tile({ id, name, tags, selected, onToggle, onMenu, children }: TileProp
         aria-label={`Select ${name}`}
         onClick={(event) => onToggle(event.shiftKey)}
       >
-        <svg viewBox="0 0 12 12" aria-hidden="true">
-          <path d="m2.5 6.5 2.5 2.5 4.5-5.5" />
-        </svg>
+        <CheckIcon size={14} weight="bold" />
       </button>
       {tags.length > 0 && (
         <span className="tile-tags" title={tags.join(", ")}>
@@ -237,9 +236,7 @@ function PhotoTile({ photo, onClick }: { photo: Photo; onClick: Click }) {
       )}
       {photo.video && (
         <span className="video-mark">
-          <svg viewBox="0 0 10 10" role="img" aria-label="Video">
-            <path d="M2 1v8l7-4z" />
-          </svg>
+          <PlayIcon size={10} weight="fill" role="img" aria-label="Video" aria-hidden={false} />
           {photo.durationMs !== null && formatDuration(photo.durationMs)}
         </span>
       )}

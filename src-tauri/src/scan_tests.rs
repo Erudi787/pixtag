@@ -1324,3 +1324,26 @@ fn tags_are_counted_in_the_open_folder() {
     f.scan(root);
     assert_eq!(here(Some(root)), ["2024 1", "best 1", "sun 2"]);
 }
+
+#[test]
+fn adds_several_tags_at_once_or_none() {
+    let f = Fixture::new();
+    f.photo("a.jpg", 1);
+    f.start();
+    let a = photo_target(&f, &["a.jpg"]);
+    let names = |list: &[&str]| list.iter().map(|name| name.to_string()).collect::<Vec<_>>();
+    let tags = || -> Vec<String> {
+        let tags = f.library.tags(None).unwrap();
+        tags.into_iter().map(|tag| tag.name).collect()
+    };
+
+    // The same one twice, by case, is one tag.
+    let several = names(&["beach", " Paris,  France ", "Beach"]);
+    f.library.add_tags(&a, &several).unwrap();
+    assert_eq!(tags(), ["beach", "Paris, France"]);
+
+    // One name that cannot be used leaves out the others too.
+    let long = "x".repeat(61);
+    assert!(f.library.add_tags(&a, &names(&["new", &long])).is_err());
+    assert_eq!(tags(), ["beach", "Paris, France"]);
+}
