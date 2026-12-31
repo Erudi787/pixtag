@@ -68,6 +68,7 @@ import {
   type PlaylistFilter,
   type PlaylistSort,
 } from "./playlistOrder";
+import { splitNames } from "./tagNames";
 import { findUpdate, rememberUpdate } from "./updates";
 import { entryKey, folderKey, photoKey, toTargets, type Selection } from "./selection";
 
@@ -131,8 +132,10 @@ export default function App() {
   });
   /** The item of the open playlist whose details are open. */
   const [inspecting, setInspecting] = useState<number | null>(null);
-  /** The playlist to name, or null for a new one, or the tag to name. */
-  const [naming, setNaming] = useState<{ playlist: Playlist | null } | { tag: Tag } | null>(null);
+  /** The playlist to name, or null for a new one, or the tag to name, or new tags. */
+  const [naming, setNaming] = useState<
+    { playlist: Playlist | null } | { tag: Tag } | { newTags: true } | null
+  >(null);
   /** Whether the window about the data location is open. */
   const [locating, setLocating] = useState(false);
   /** What a right-click offers, and where. */
@@ -429,16 +432,18 @@ export default function App() {
       );
       if (!agreed) return null;
       await api.deletePlaylist(id);
-      setPlaylistId(null);
+      if (id === playlistId) setPlaylistId(null);
       return `Deleted ${name}. Its files were not touched.`;
     });
 
-  const deleteTag = ({ id, name, uses }: Tag) =>
+  const deleteTag = ({ id, name, uses, unused }: Tag) =>
     change(async () => {
       const where =
         uses > 0
           ? `${plural(uses, "item")} will lose it.`
-          : "Nothing in your folders has it now, but missing files or removed folders may.";
+          : unused
+            ? "Nothing has it."
+            : "Nothing in your folders has it now, but missing files or removed folders may.";
       const agreed = await confirm(
         `Delete the tag "${name}"?\n\n${where} No files are changed. This cannot be undone.`,
         { title: "Delete tag", kind: "warning", okLabel: "Delete" },
@@ -578,6 +583,13 @@ export default function App() {
         label: "Add to playlist",
         run: () => void addAll([key], filter.tagIds),
       },
+    ];
+    setMenu({ x, y, items });
+  };
+  const openPlaylistMenu = (playlist: Playlist, x: number, y: number) => {
+    const items = [
+      { icon: <PencilSimpleIcon />, label: "Rename", run: () => setNaming({ playlist }) },
+      { icon: <TrashIcon />, label: "Delete", run: () => void deletePlaylist(playlist) },
     ];
     setMenu({ x, y, items });
   };
@@ -729,10 +741,12 @@ export default function App() {
           playlist={playlistId}
           onPlaylist={openPlaylist}
           onNewPlaylist={() => setNaming({ playlist: null })}
+          onPlaylistMenu={openPlaylistMenu}
           missing={missingCount}
           page={page}
           onMissing={() => openPage("missing")}
           onManageTags={() => openPage("tags")}
+          onNewTags={() => setNaming({ newTags: true })}
           onTagMenu={openTagMenu}
           onData={() => setLocating(true)}
           update={update}
@@ -760,6 +774,7 @@ export default function App() {
             <TagsPage
               back={backButton}
               tags={tags}
+              onNew={() => setNaming({ newTags: true })}
               onRename={(tag) => setNaming({ tag })}
               onDelete={deleteTag}
             />
@@ -991,6 +1006,23 @@ export default function App() {
             refresh();
           }}
           onClose={() => setAdding(null)}
+        />
+      )}
+      {naming && "newTags" in naming && (
+        <NameDialog
+          title="New tags"
+          name=""
+          maxLength={600}
+          hint="Such as beach; summer"
+          action="Add"
+          onSave={async (text) => {
+            await api.createTags(splitNames(text));
+            setNaming(null);
+            // Nothing has them yet, so the left panel does not list them.
+            openPage("tags");
+            refresh();
+          }}
+          onClose={() => setNaming(null)}
         />
       )}
       {naming && "tag" in naming && (

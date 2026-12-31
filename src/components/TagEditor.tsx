@@ -1,10 +1,9 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { XIcon } from "@phosphor-icons/react";
 import { api, type Tag, type Targets } from "../api";
+import { SEPARATOR, splitNames } from "../tagNames";
 
 const MAX_SUGGESTIONS = 8;
-/** Not a comma, which can be part of a tag, such as "Paris, France". */
-const SEPARATOR = ";";
 
 interface Props {
   /** What is being tagged, such as "3 photos". */
@@ -47,7 +46,7 @@ export function TagEditor({ title, targets, current, tags, dark, onChanged, onCl
   const typed = text.slice(split).trim().toLowerCase();
   const suggestions = tags
     // Some tags are only kept for folders that were removed.
-    .filter((tag) => tag.uses > 0 && uses.get(tag.id) !== current.length)
+    .filter((tag) => (tag.uses > 0 || tag.kept) && uses.get(tag.id) !== current.length)
     .filter((tag) => tag.name.toLowerCase().includes(typed))
     .filter((tag) => !earlier.some((name) => name.toLowerCase() === tag.name.toLowerCase()))
     .sort((a, b) => rank(a, typed) - rank(b, typed) || b.uses - a.uses)
@@ -181,13 +180,6 @@ export function TagEditor({ title, targets, current, tags, dark, onChanged, onCl
       </div>
     </dialog>
   );
-}
-
-function splitNames(text: string): string[] {
-  return text
-    .split(SEPARATOR)
-    .map((name) => name.trim())
-    .filter(Boolean);
 }
 
 /** Exact matches first, then names starting with what was typed. */

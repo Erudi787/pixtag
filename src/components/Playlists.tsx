@@ -6,10 +6,12 @@ interface Props {
   open: number | null;
   onOpen: (id: number) => void;
   onNew: () => void;
+  /** Opens what a right-click offers for a playlist. */
+  onMenu: (playlist: Playlist, x: number, y: number) => void;
 }
 
 /** Lists the playlists in the sidebar. */
-export function Playlists({ playlists, open, onOpen, onNew }: Props) {
+export function Playlists({ playlists, open, onOpen, onNew, onMenu }: Props) {
   return (
     <section className="sidebar-section" aria-label="Playlists">
       <div className="section-head">
@@ -25,12 +27,18 @@ export function Playlists({ playlists, open, onOpen, onNew }: Props) {
             key={playlist.id}
             className="folder playlist-row"
             data-selected={open === playlist.id || undefined}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              onMenu(playlist, event.clientX, event.clientY);
+            }}
           >
             <button
               className="folder-name"
               title={playlist.name}
               aria-current={open === playlist.id || undefined}
-              onClick={() => onOpen(playlist.id)}
+              onClick={(event) =>
+                event.altKey ? onMenu(playlist, event.clientX, event.clientY) : onOpen(playlist.id)
+              }
             >
               <QueueIcon />
               <span>{playlist.name}</span>

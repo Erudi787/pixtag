@@ -4,6 +4,8 @@ interface Props {
   title: string;
   name: string;
   maxLength: number;
+  /** What the input is for, shown while it is empty. */
+  hint?: string;
   /** What the button says. */
   action: string;
   /** Rejects with a reason if the name cannot be used. */
@@ -11,8 +13,16 @@ interface Props {
   onClose: () => void;
 }
 
-/** Asks for the name of a playlist or tag. */
-export function NameDialog({ title, name, maxLength, action, onSave, onClose }: Props) {
+/** Asks for the name of a playlist or tag, or for several new tags. */
+export function NameDialog({
+  title,
+  name,
+  maxLength,
+  hint = "Name",
+  action,
+  onSave,
+  onClose,
+}: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const id = useId();
@@ -45,8 +55,8 @@ export function NameDialog({ title, name, maxLength, action, onSave, onClose }: 
           ref={input}
           value={text}
           maxLength={maxLength}
-          placeholder="Name"
-          aria-label="Name"
+          placeholder={hint}
+          aria-label={hint}
           spellCheck={false}
           autoComplete="off"
           onChange={(event) => setText(event.target.value)}

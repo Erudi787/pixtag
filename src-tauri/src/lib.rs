@@ -136,6 +136,11 @@ async fn list_tags(
 }
 
 #[tauri::command]
+async fn create_tags(state: State<'_, LibraryState>, names: Vec<String>) -> CommandResult<()> {
+    run_on_library(state, move |library| library.create_tags(&names)).await
+}
+
+#[tauri::command]
 async fn add_tags(
     state: State<'_, LibraryState>,
     targets: Targets,
@@ -524,6 +529,7 @@ pub fn run() {
             update::install_update,
             open_in_default_app,
             list_tags,
+            create_tags,
             add_tags,
             remove_tag,
             rename_tag,

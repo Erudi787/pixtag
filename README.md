@@ -40,6 +40,8 @@ Right-click a photo, video or folder and choose **Edit tags**. To tag several at
 
 Removing a folder from pixtag keeps its tags in the database, so they return if you add it again.
 
+To make tags before anything has them, click **New** next to **Tags** in the left panel. Those stay until you delete them. Other tags go away when nothing has them any more. Spaces around a semicolon do not matter: `beach;summer` and `beach; summer` are the same.
+
 To rename, merge or delete tags, click **Manage** next to **Tags** in the left panel, or right-click a tag there. Giving a tag the name of another one merges the two, after asking. That and deleting cannot be undone.
 
 | Key in the grid | Action |
@@ -128,6 +130,8 @@ If you leave a video of a minute or longer partway, it continues there the next 
 Select photos or videos in a folder and press `A`, or right-click one, to add them to a playlist or a new one. Right-click a folder to add everything in it, subfolders included; with tags ticked, a folder in the left panel only adds what has them. A playlist can mix both, from different folders, and have the same one more than once.
 
 Open a playlist from the left panel to play or shuffle it. Drag its rows by their handle to change the order. Alt+click a row, or right-click it, to see its details, move it to the top or the end, add it once more, edit its tags, or open its folder.
+
+Alt+click a playlist in the left panel, or right-click it, to rename or delete it. Its files stay where they are.
 
 Above the list, sort a playlist by name, when things were added or modified, or length, and show only photos, videos, or what has a tag. It then plays the way it is shown. pixtag remembers how each playlist is sorted, and **My order** brings back the order you made. **Keep as my order** replaces that one, after asking.
 

@@ -35,12 +35,14 @@ interface Props {
   playlist: number | null;
   onPlaylist: (id: number) => void;
   onNewPlaylist: () => void;
+  onPlaylistMenu: (playlist: Playlist, x: number, y: number) => void;
   /** How many files are gone from the folders. */
   missing: number;
   /** The page that is shown instead of a folder. */
   page: "missing" | "tags" | null;
   onMissing: () => void;
   onManageTags: () => void;
+  onNewTags: () => void;
   onTagMenu: (tag: Tag, x: number, y: number) => void;
   onData: () => void;
   /** A newer version of pixtag to tell about. */
@@ -54,9 +56,18 @@ interface Props {
 
 export function Sidebar(props: Props) {
   const { tree, busy, onSelect, onAdd, onRescan, onRemove, onFolderMenu } = props;
-  const { tags, filter, onFilter, onClearTags, playlists, playlist, onPlaylist, onNewPlaylist } =
-    props;
-  const { missing, page, onMissing, onManageTags, onTagMenu, onData } = props;
+  const {
+    tags,
+    filter,
+    onFilter,
+    onClearTags,
+    playlists,
+    playlist,
+    onPlaylist,
+    onNewPlaylist,
+    onPlaylistMenu,
+  } = props;
+  const { missing, page, onMissing, onManageTags, onNewTags, onTagMenu, onData } = props;
   const { update, version, onUpdate, onHideUpdate } = props;
   const showsMissing = page === "missing";
   /** Undefined while something else is open instead of a folder. */
@@ -161,7 +172,13 @@ export function Sidebar(props: Props) {
           <span className="count">{missing.toLocaleString()}</span>
         </div>
       )}
-      <Playlists playlists={playlists} open={playlist} onOpen={onPlaylist} onNew={onNewPlaylist} />
+      <Playlists
+        playlists={playlists}
+        open={playlist}
+        onOpen={onPlaylist}
+        onNew={onNewPlaylist}
+        onMenu={onPlaylistMenu}
+      />
       <TagFilter
         tags={tags}
         filter={filter}
@@ -170,6 +187,7 @@ export function Sidebar(props: Props) {
         onMenu={onTagMenu}
         managing={page === "tags"}
         onManage={onManageTags}
+        onNew={onNewTags}
       />
       {update && (
         <div className="update" role="status">

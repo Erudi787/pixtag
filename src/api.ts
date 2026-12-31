@@ -81,6 +81,10 @@ export interface Tag {
   uses: number;
   /** How many of those are inside the open folder. */
   usesHere: number;
+  /** Whether nothing has it, not even files that are missing. */
+  unused: boolean;
+  /** Whether it was made on its own, and so stays when nothing has it. */
+  kept: boolean;
 }
 
 /** Shows only one kind of file, and only what has these tags if there are any. */
@@ -165,6 +169,8 @@ export const api = {
   photoDetails: (id: number) => invoke<PhotoDetails>("photo_details", { id }),
   /** Counts uses in this folder, or null for the whole library. */
   listTags: (folderId: number | null) => invoke<Tag[]>("list_tags", { folderId }),
+  /** Makes tags that nothing has yet. Fails if there is no new one among them. */
+  createTags: (names: string[]) => invoke<void>("create_tags", { names }),
   addTags: (targets: Targets, names: string[]) => invoke<void>("add_tags", { targets, names }),
   removeTag: (targets: Targets, tagId: number) => invoke<void>("remove_tag", { targets, tagId }),
   /** Fails if another tag has that name. */

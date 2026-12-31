@@ -212,6 +212,10 @@ button:disabled {
   padding: 2px 6px;
 }
 
+.tag-filter-head .new-tags {
+  margin-left: auto;
+}
+
 .tag-filter-head [role="group"] {
   white-space: nowrap;
 }

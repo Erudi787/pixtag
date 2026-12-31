@@ -1,3 +1,4 @@
+import { PlusIcon } from "@phosphor-icons/react";
 import type { Filter, Tag } from "../api";
 
 interface Props {
@@ -11,13 +12,22 @@ interface Props {
   /** Whether the page with all tags is open. */
   managing: boolean;
   onManage: () => void;
+  onNew: () => void;
 }
 
 /** Lists the tags in the open folder, to show only what has the chosen ones. */
-export function TagFilter({ tags, filter, onChange, onClear, onMenu, managing, onManage }: Props) {
+export function TagFilter({
+  tags,
+  filter,
+  onChange,
+  onClear,
+  onMenu,
+  managing,
+  onManage,
+  onNew,
+}: Props) {
   const active = new Set(filter.tagIds);
   const listed = tags.filter((tag) => tag.usesHere > 0 || active.has(tag.id));
-  if (listed.length === 0) return null;
 
   const toggle = (id: number) => {
     const next = new Set(active);
@@ -43,9 +53,14 @@ export function TagFilter({ tags, filter, onChange, onClear, onMenu, managing, o
             ))}
           </span>
         )}
-        {active.size > 0 && (
+        {active.size > 0 ? (
           <button title="Untick all tags" onClick={onClear}>
             Clear
+          </button>
+        ) : (
+          <button className="new-tags" title="Make new tags" onClick={onNew}>
+            <PlusIcon size={12} />
+            New
           </button>
         )}
         <button aria-pressed={managing} title="Rename, merge and delete tags" onClick={onManage}>

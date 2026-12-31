@@ -18,6 +18,10 @@ pub struct Tag {
     pub uses: i64,
     /// How many of those are inside the open folder.
     pub uses_here: i64,
+    /// Whether nothing has it, not even files that are missing.
+    pub unused: bool,
+    /// Whether it was made on its own, and so stays when nothing has it.
+    pub kept: bool,
 }
 
 /// What to tag.
@@ -48,7 +52,10 @@ impl Library {
                      + (SELECT count(*) FROM folder_tags
                         WHERE tag_id = tags.id AND folder_id <> ?1
                             AND folder_id IN (SELECT id FROM sub)
-                            AND folder_id IN (SELECT id FROM shown))
+                            AND folder_id IN (SELECT id FROM shown)),
+                     NOT EXISTS (SELECT 1 FROM photo_tags WHERE tag_id = tags.id)
+                         AND NOT EXISTS (SELECT 1 FROM folder_tags WHERE tag_id = tags.id),
+                     kept
                  FROM tags ORDER BY name COLLATE NATURAL_ORDER"
             ))?
             .query_map([folder_id], |r| {
@@ -58,10 +65,38 @@ impl Library {
                     name: r.get(1)?,
                     uses,
                     uses_here: if folder_id.is_some() { r.get(3)? } else { uses },
+                    unused: r.get(4)?,
+                    kept: r.get(5)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
         Ok(tags)
+    }
+
+    /// Makes tags that nothing has yet. They stay until they are deleted. Makes
+    /// all of them or none, and fails if there is no new one among them.
+    pub fn create_tags(&self, names: &[String]) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let mut created = false;
+        for name in names {
+            let name = usable_name(name)?;
+            if let Some(id) = find_tag(&tx, &name)? {
+                tx.execute("UPDATE tags SET kept = 1 WHERE id = ?1", [id])?;
+            } else {
+                tx.execute("INSERT INTO tags(name, kept) VALUES (?1, 1)", [name])?;
+                created = true;
+            }
+        }
+        if !created {
+            match names {
+                [] => bail!("Type a name for the tag"),
+                [_] => bail!("You already have that tag"),
+                _ => bail!("You already have those tags"),
+            }
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     /// Adds tags to every target, creating them if needed. A name that differs
@@ -82,7 +117,7 @@ impl Library {
     }
 
     /// Takes a tag off every target. A tag nothing uses any more is deleted, so
-    /// typos do not linger in the suggestions.
+    /// typos do not linger in the suggestions, unless it was made on its own.
     pub fn remove_tag(&self, targets: &Targets, tag_id: i64) -> Result<()> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
@@ -134,6 +169,11 @@ impl Library {
                 [from, into],
             )?;
         }
+        tx.execute(
+            "UPDATE tags SET kept = 1
+             WHERE id = ?2 AND (SELECT kept FROM tags WHERE id = ?1)",
+            [from, into],
+        )?;
         // Also takes it off everything.
         tx.execute("DELETE FROM tags WHERE id = ?1", [from])?;
         tx.commit()?;
@@ -212,7 +252,7 @@ fn find_tag(conn: &Connection, name: &str) -> Result<Option<i64>> {
 
 pub fn delete_if_unused(conn: &Connection, tag_id: i64) -> Result<()> {
     conn.execute(
-        "DELETE FROM tags WHERE id = ?1
+        "DELETE FROM tags WHERE id = ?1 AND NOT kept
              AND NOT EXISTS (SELECT 1 FROM photo_tags WHERE tag_id = ?1)
              AND NOT EXISTS (SELECT 1 FROM folder_tags WHERE tag_id = ?1)",
         [tag_id],

@@ -1373,3 +1373,53 @@ fn adds_several_tags_at_once_or_none() {
     assert!(f.library.add_tags(&a, &names(&["new", &long])).is_err());
     assert_eq!(tags(), ["beach", "Paris, France"]);
 }
+
+#[test]
+fn tags_made_on_their_own_stay_when_nothing_has_them() {
+    let f = Fixture::new();
+    f.photo("a.jpg", 1);
+    f.start();
+    let a = photo_target(&f, &["a.jpg"]);
+    let names = |list: &[&str]| list.iter().map(|name| name.to_string()).collect::<Vec<_>>();
+    let find = |name: &str| {
+        let tags = f.library.tags(None).unwrap();
+        tags.into_iter().find(|tag| tag.name == name)
+    };
+
+    f.library
+        .create_tags(&names(&["trip", " Paris,  France ", "Trip"]))
+        .unwrap();
+    let trip = find("trip").unwrap();
+    assert_eq!((trip.uses, trip.unused, trip.kept), (0, true, true));
+    assert!(find("Paris, France").is_some());
+    assert_eq!(f.library.tags(None).unwrap().len(), 2);
+
+    // Unlike one that was typed for a photo, it survives being taken off.
+    f.library
+        .add_tags(&a, &names(&["TRIP", "typo", "sea"]))
+        .unwrap();
+    let on_photo = find("trip").unwrap();
+    assert_eq!(
+        (on_photo.id, on_photo.uses, on_photo.unused),
+        (trip.id, 1, false)
+    );
+    for name in ["trip", "typo"] {
+        f.library.remove_tag(&a, find(name).unwrap().id).unwrap();
+    }
+    assert!(find("trip").is_some() && find("typo").is_none());
+
+    // Nothing new, or one that cannot be used, changes nothing.
+    assert!(f.library.create_tags(&names(&["Sea"])).is_err());
+    assert!(!find("sea").unwrap().kept);
+    assert!(f.library.create_tags(&names(&["new", " "])).is_err());
+    assert!(f.library.create_tags(&[]).is_err());
+    assert!(find("new").is_none());
+
+    // Merging keeps it too.
+    let sea = find("sea").unwrap().id;
+    f.library.merge_tags(trip.id, sea).unwrap();
+    f.library.remove_tag(&a, sea).unwrap();
+    assert!(find("sea").unwrap().kept);
+    f.library.delete_tag(sea).unwrap();
+    assert!(find("sea").is_none());
+}
