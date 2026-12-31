@@ -28,12 +28,13 @@ import {
   type ScanProgress,
   type Tag,
   type Filter,
-  type Kind,
   type Sort,
 } from "./api";
 import { BackButton } from "./components/BackButton";
+import { Choice } from "./components/Choice";
 import { ContextMenu } from "./components/ContextMenu";
 import { DataDialog } from "./components/DataDialog";
+import { ItemDetails } from "./components/ItemDetails";
 import { MissingFiles } from "./components/MissingFiles";
 import { NameDialog } from "./components/NameDialog";
 import { PhotoGrid } from "./components/PhotoGrid";
@@ -49,6 +50,7 @@ import {
   countFiles,
   describeScan,
   hasChanges,
+  KINDS,
   flatten,
   folderName,
   parentPath,
@@ -57,6 +59,13 @@ import {
   type FolderNode,
 } from "./folders";
 import { isStep, samePlace, type Place } from "./places";
+import {
+  arrangeItems,
+  savedPlaylistSorts,
+  savePlaylistSorts,
+  type PlaylistFilter,
+  type PlaylistSort,
+} from "./playlistOrder";
 import { findUpdate, rememberUpdate } from "./updates";
 import { entryKey, folderKey, photoKey, toTargets, type Selection } from "./selection";
 
@@ -65,11 +74,7 @@ const MAX_PAST = 100;
 const MOUSE_BACK = 3;
 const NOTHING: Selection = new Set();
 const NO_FILTER: Filter = { tagIds: [], matchAll: true, kind: "all" };
-const KINDS: Record<Kind, string> = {
-  all: "Photos and videos",
-  photos: "Photos only",
-  videos: "Videos only",
-};
+const EVERYTHING: PlaylistFilter = { kind: "all", tagId: null };
 const SORT_KEY = "sort";
 const SORTS: Record<Sort, string> = {
   name: "Name, A to Z",
@@ -115,7 +120,15 @@ export default function App() {
   const showsMissing = page === "missing";
   const [missingFiles, setMissingFiles] = useState<MissingFile[] | null>(null);
   /** What to choose a playlist for. */
-  const [adding, setAdding] = useState<Photo[] | null>(null);
+  const [adding, setAdding] = useState<{ files: Photo[]; from?: string } | null>(null);
+  const [playlistSorts, setPlaylistSorts] = useState(savedPlaylistSorts);
+  /** What to show of a playlist, until another one is opened. */
+  const [narrowing, setNarrowing] = useState<PlaylistFilter & { of: number | null }>({
+    ...EVERYTHING,
+    of: null,
+  });
+  /** The item of the open playlist whose details are open. */
+  const [inspecting, setInspecting] = useState<number | null>(null);
   /** The playlist to name, or null for a new one, or the tag to name. */
   const [naming, setNaming] = useState<{ playlist: Playlist | null } | { tag: Tag } | null>(null);
   /** Whether the window about the data location is open. */
@@ -356,7 +369,28 @@ export default function App() {
   }, [tree, trail, filtering, keep, sort]);
 
   const playlist = playlists.find(({ id }) => id === playlistId);
-  const items = playlistItems?.of === playlistId ? playlistItems.items : null;
+  const allItems = playlistItems?.of === playlistId ? playlistItems.items : null;
+  /** The tags in the open playlist. */
+  const playlistTags = useMemo(() => {
+    const used = new Set(allItems?.flatMap((item) => item.tagIds));
+    return tags.filter(({ id }) => used.has(id));
+  }, [allItems, tags]);
+  const playlistSort = (playlistId !== null && playlistSorts[playlistId]) || "own";
+  const { kind, tagId } = narrowing.of === playlistId ? narrowing : EVERYTHING;
+  // Nothing in it may have the tag any more.
+  const playlistTag = playlistTags.some(({ id }) => id === tagId) ? tagId : null;
+  const items = useMemo(
+    () =>
+      allItems &&
+      arrangeItems(allItems, playlistSort, { kind, tagId: playlistTag }, toTargets(keep).photoIds),
+    [allItems, playlistSort, kind, playlistTag, keep],
+  );
+  const narrowed = kind !== "all" || playlistTag !== null;
+  const changePlaylistSort = (id: number, sort: PlaylistSort) => {
+    const next = { ...playlistSorts, [id]: sort };
+    setPlaylistSorts(next);
+    savePlaylistSorts(next);
+  };
   /** What the viewer steps through. */
   const listed = playlistId === null ? photos : items;
   // Looked up each time, because a running scan can change the list.
@@ -491,14 +525,52 @@ export default function App() {
 
   /** Tags one tile, or the whole selection when the tile is part of it. */
   const targetsOf = (key: string) => (chosen.has(key) ? [...chosen] : [key]);
-  /** Folders have nothing to offer but tags. */
+  /** Offers to add files to a playlist, and everything in folders, as far as it has these tags. */
+  const addAll = async (keys: string[], tagIds: number[] = []) => {
+    const { folderIds } = toTargets(keys);
+    const from = flatten(tree).filter(({ id }) => folderIds.includes(id));
+    try {
+      const inside = await Promise.all(
+        from.map(({ id }) =>
+          api.listPhotos({
+            folderId: id,
+            filter: { ...filter, tagIds },
+            sort,
+            keep: [],
+            deep: true,
+          }),
+        ),
+      );
+      const found = [...inside.flat(), ...filesIn(keys)].map((file) => [file.id, file] as const);
+      const files = [...new Map(found).values()];
+      if (files.length > 0) {
+        setAdding({ files, from: keys.length === 1 ? from[0]?.name : undefined });
+        return;
+      }
+      setError(null);
+      setUndoable(null);
+      setNotice("Nothing in there to add to a playlist.");
+    } catch (e) {
+      setError(String(e));
+    }
+  };
   const openMenu = (key: string, x: number, y: number) => {
     const targets = targetsOf(key);
-    const files = filesIn(targets);
-    if (files.length === 0) return setTagging(targets);
     const items = [
       { icon: <TagIcon />, label: "Edit tags", hint: "T", run: () => setTagging(targets) },
-      { icon: <QueueIcon />, label: "Add to playlist", hint: "A", run: () => setAdding(files) },
+      { icon: <QueueIcon />, label: "Add to playlist", hint: "A", run: () => void addAll(targets) },
+    ];
+    setMenu({ x, y, items });
+  };
+  const openFolderMenu = ({ id }: FolderNode, x: number, y: number) => {
+    const key = folderKey(id);
+    const items = [
+      { icon: <TagIcon />, label: "Edit tags", run: () => setTagging([key]) },
+      {
+        icon: <QueueIcon />,
+        label: "Add to playlist",
+        run: () => void addAll([key], filter.tagIds),
+      },
     ];
     setMenu({ x, y, items });
   };
@@ -509,7 +581,43 @@ export default function App() {
     ];
     setMenu({ x, y, items });
   };
-  const chosenFiles = filesIn(chosen);
+  const inspected = items?.find(({ itemId }) => itemId === inspecting);
+  const reorder = (order: PlaylistItem[]) =>
+    change(async () => {
+      await api.reorderPlaylist(
+        playlistId!,
+        order.map((item) => item.itemId),
+      );
+      return null;
+    });
+  /** Makes the order that a playlist is sorted in the user's own. */
+  const keepOrder = ({ id, name }: Playlist, order: PlaylistItem[]) =>
+    change(async () => {
+      const agreed = await confirm(
+        `Replace your own order of "${name}" with this one?\n\nYou can rearrange it from there. This cannot be undone.`,
+        { title: "Keep this order", kind: "warning", okLabel: "Replace" },
+      );
+      if (!agreed) return null;
+      await api.reorderPlaylist(
+        id,
+        order.map((item) => item.itemId),
+      );
+      changePlaylistSort(id, "own");
+      return `This is now your own order of ${name}.`;
+    });
+  const removeItem = (item: PlaylistItem) =>
+    change(async () => {
+      await api.removeFromPlaylist(item.itemId);
+      return `Removed ${item.name} from ${playlist!.name}.`;
+    });
+  /** Opens the folder of a file, with the file in view whatever was filtered. */
+  const showInFolder = (file: Photo) => {
+    const folder = folders?.find(({ path }) => path === parentPath(file.path));
+    if (!folder) return;
+    setFilter(NO_FILTER);
+    setLastViewed(file);
+    go({ folder: folder.id, playlist: null, page: null, tagIds: [] });
+  };
 
   const closeViewer = () => {
     setLastViewed(viewing);
@@ -520,7 +628,7 @@ export default function App() {
 
   /** The back button of a mouse, or Alt+Left. */
   const goBackAnywhere = () => {
-    if (editor || renaming || adding || naming || menu || locating) return;
+    if (editor || renaming || adding || naming || menu || inspected || locating) return;
     if (viewed) closeViewer();
     else goBack();
   };
@@ -533,7 +641,7 @@ export default function App() {
       if (!event.repeat) goBackAnywhere();
       return;
     }
-    if (editor || renaming || adding || naming || menu || viewed || locating) return;
+    if (editor || renaming || adding || naming || menu || inspected || viewed || locating) return;
     if (event.altKey) return;
     const key = event.key.toLowerCase();
     const ctrl = event.ctrlKey || event.metaKey;
@@ -554,9 +662,9 @@ export default function App() {
     } else if (!ctrl && key === "f2") {
       startRename();
     } else if (!ctrl && key === "a") {
-      const files = chosen.size > 0 ? chosenFiles : tile ? filesIn([tile]) : [];
-      if (files.length === 0) return;
-      setAdding(files);
+      if (chosen.size > 0) void addAll([...chosen]);
+      else if (tile) void addAll([tile]);
+      else return;
     } else if (!ctrl && key === "t") {
       if (chosen.size > 0) setTagging([...chosen]);
       else if (tile) setTagging([tile]);
@@ -604,7 +712,7 @@ export default function App() {
           onAdd={addFolder}
           onRescan={(id) => run(() => scan(id))}
           onRemove={removeFolder}
-          onTag={(id) => setTagging([folderKey(id)])}
+          onFolderMenu={openFolderMenu}
           tags={tags}
           filter={filter}
           onFilter={changeFilter}
@@ -644,28 +752,23 @@ export default function App() {
               onDelete={deleteTag}
             />
           ) : playlistId !== null ? (
-            playlist && items ? (
+            playlist && items && allItems ? (
               <PlaylistView
                 key={playlistId}
                 back={backButton}
                 playlist={playlist}
                 items={items}
+                total={allItems.length}
+                sort={playlistSort}
+                onSort={(sort) => changePlaylistSort(playlistId, sort)}
+                filter={{ kind, tagId: playlistTag }}
+                onFilter={(filter) => setNarrowing({ ...filter, of: playlistId })}
+                tags={playlistTags}
+                onKeepOrder={() => keepOrder(playlist, items)}
                 onPlay={play}
-                onReorder={(order) =>
-                  change(async () => {
-                    await api.reorderPlaylist(
-                      playlistId,
-                      order.map((item) => item.itemId),
-                    );
-                    return null;
-                  })
-                }
-                onRemove={(item) =>
-                  change(async () => {
-                    await api.removeFromPlaylist(item.itemId);
-                    return `Removed ${item.name} from ${playlist.name}.`;
-                  })
-                }
+                onReorder={reorder}
+                onRemove={removeItem}
+                onInspect={(item) => setInspecting(item.itemId)}
                 onRename={() => setNaming({ playlist })}
                 onDelete={() => deletePlaylist(playlist)}
                 reveal={lastViewed?.itemId ?? null}
@@ -704,15 +807,13 @@ export default function App() {
                         <TagIcon />
                         Edit tags
                       </button>
-                      {chosenFiles.length > 0 && (
-                        <button
-                          title="Add the selected photos and videos to a playlist (A)"
-                          onClick={() => setAdding(chosenFiles)}
-                        >
-                          <QueueIcon />
-                          Add to playlist
-                        </button>
-                      )}
+                      <button
+                        title="Add the selection to a playlist (A)"
+                        onClick={() => addAll([...chosen])}
+                      >
+                        <QueueIcon />
+                        Add to playlist
+                      </button>
                       {renameButton}
                       <button
                         title="Clear the selection (Esc)"
@@ -738,30 +839,13 @@ export default function App() {
                       </>
                     )
                   )}
-                  <select
-                    aria-label="Show"
+                  <Choice
+                    label="Show"
                     value={filter.kind}
-                    onChange={(event) =>
-                      changeFilter({ ...filter, kind: event.target.value as Kind })
-                    }
-                  >
-                    {Object.entries(KINDS).map(([value, label]) => (
-                      <option key={value} value={value}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    aria-label="Sort by"
-                    value={sort}
-                    onChange={(event) => changeSort(event.target.value as Sort)}
-                  >
-                    {Object.entries(SORTS).map(([value, label]) => (
-                      <option key={value} value={value}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
+                    options={KINDS}
+                    onChange={(kind) => changeFilter({ ...filter, kind })}
+                  />
+                  <Choice label="Sort by" value={sort} options={SORTS} onChange={changeSort} />
                 </span>
               </header>
               {photos && subfolders.length + photos.length > 0 ? (
@@ -829,7 +913,7 @@ export default function App() {
           tags={tagNames(viewed.tagIds)}
           paused={editor !== null || adding !== null}
           onTag={() => setTagging([photoKey(viewed.id)])}
-          onAdd={() => setAdding([viewed])}
+          onAdd={() => setAdding({ files: [viewed] })}
           onShow={(photo) => {
             setViewing(photo);
             setViewerNotice(null);
@@ -843,7 +927,7 @@ export default function App() {
           tags={tags}
           dark={Boolean(viewed)}
           onChanged={() => {
-            if (filtering) setKeep([...new Set([...keep, ...tagging!])]);
+            if (filtering || playlistTag !== null) setKeep([...new Set([...keep, ...tagging!])]);
             refresh();
           }}
           onClose={() => {
@@ -852,14 +936,40 @@ export default function App() {
           }}
         />
       )}
+      {inspected && items && allItems && playlist && (
+        <ItemDetails
+          item={inspected}
+          items={allItems}
+          movable={playlistSort === "own" && !narrowed}
+          playlist={playlist.name}
+          tags={tagNames(inspected.tagIds)}
+          onPlay={() => play(inspected, false)}
+          onMove={(to) => {
+            const order = allItems.filter((item) => item !== inspected);
+            order.splice(to, 0, inspected);
+            void reorder(order);
+          }}
+          onRepeat={() =>
+            change(async () => {
+              await api.addToPlaylist(playlist.id, [inspected.id]);
+              return `Added ${inspected.name} to the end of ${playlist.name}.`;
+            })
+          }
+          onTag={() => setTagging([photoKey(inspected.id)])}
+          onShowFolder={() => showInFolder(inspected)}
+          onOpen={() => api.openInDefaultApp(inspected.id).catch((e) => setError(String(e)))}
+          onRemove={() => removeItem(inspected)}
+          onClose={() => setInspecting(null)}
+        />
+      )}
       {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
       {adding && (
         <PlaylistPicker
-          files={adding}
+          {...adding}
           playlists={playlists}
           dark={Boolean(viewed)}
           onAdded={(name) => {
-            const text = `Added ${countFiles(adding)} to ${name}.`;
+            const text = `Added ${countFiles(adding.files)} to ${name}.`;
             setAdding(null);
             setSelection(NOTHING);
             setError(null);

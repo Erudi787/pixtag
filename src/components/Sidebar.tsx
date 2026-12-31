@@ -24,7 +24,8 @@ interface Props {
   onAdd: () => void;
   onRescan: (id: number) => void;
   onRemove: (folder: FolderNode) => void;
-  onTag: (id: number) => void;
+  /** Opens what a right-click offers for a folder. */
+  onFolderMenu: (folder: FolderNode, x: number, y: number) => void;
   tags: Tag[];
   filter: Filter;
   onFilter: (filter: Filter) => void;
@@ -49,7 +50,7 @@ interface Props {
 }
 
 export function Sidebar(props: Props) {
-  const { tree, busy, onSelect, onAdd, onRescan, onRemove, onTag } = props;
+  const { tree, busy, onSelect, onAdd, onRescan, onRemove, onFolderMenu } = props;
   const { tags, filter, onFilter, onClearTags, playlists, playlist, onPlaylist, onNewPlaylist } =
     props;
   const { missing, page, onMissing, onManageTags, onTagMenu, onData } = props;
@@ -83,7 +84,7 @@ export function Sidebar(props: Props) {
           style={{ paddingLeft: depth * 14 }}
           onContextMenu={(event) => {
             event.preventDefault();
-            onTag(node.id);
+            onFolderMenu(node, event.clientX, event.clientY);
           }}
         >
           {node.children.length > 0 ? (

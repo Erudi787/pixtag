@@ -36,7 +36,7 @@ When pixtag opens, it asks GitHub once whether there is a newer version. If ther
 
 ## Tagging
 
-Right-click a photo or video and choose **Edit tags**, or right-click a folder. To tag several at once, tick their circles, or use Ctrl+click and Shift+click, then press `T`. To add several tags in one go, separate them with a semicolon, such as `beach; summer`. **Done** adds what you typed and closes the window, Enter adds it and lets you type another. A folder's tags belong to the folder itself, not to the photos inside.
+Right-click a photo, video or folder and choose **Edit tags**. To tag several at once, tick their circles, or use Ctrl+click and Shift+click, then press `T`. To add several tags in one go, separate them with a semicolon, such as `beach; summer`. **Done** adds what you typed and closes the window, Enter adds it and lets you type another. A folder's tags belong to the folder itself, not to the photos inside.
 
 Removing a folder from pixtag keeps its tags in the database, so they return if you add it again.
 
@@ -46,7 +46,7 @@ To rename, merge or delete tags, click **Manage** next to **Tags** in the left p
 |---|---|
 | `T` | Tag the selection, or the focused photo or folder |
 | Ctrl+A | Select all photos shown |
-| `A` | Add the selected photos and videos, or the focused one, to a playlist |
+| `A` | Add what is selected, or the focused photo, video or folder, to a playlist |
 | Backspace, Esc, Alt+Left, or the back button of a mouse | Go back to what was open before. With a selection, Esc clears that first |
 
 ## Filtering and sorting
@@ -90,6 +90,8 @@ A rename happens completely or not at all, and never replaces another file. If p
 | `F` or F11 | Full screen |
 | Esc or Backspace | Leave full screen, then close |
 
+Wide photos and videos get the whole window: the bars lie over them, and fade when the mouse rests for a moment. Full screen gives them the whole screen. Small photos are enlarged to fit, up to three times their size.
+
 And for videos:
 
 | Key | Action |
@@ -123,9 +125,13 @@ If you leave a video of a minute or longer partway, it continues there the next 
 
 ## Playlists
 
-Select photos or videos in a folder and press `A`, or right-click one, to add them to a playlist or a new one. A playlist can mix both, from different folders, and have the same one more than once.
+Select photos or videos in a folder and press `A`, or right-click one, to add them to a playlist or a new one. Right-click a folder to add everything in it, subfolders included; with tags ticked, a folder in the left panel only adds what has them. A playlist can mix both, from different folders, and have the same one more than once.
 
-Open a playlist from the left panel to play or shuffle it. Drag its rows by their handle to change the order. Deleting a playlist, or removing something from one, never touches the files.
+Open a playlist from the left panel to play or shuffle it. Drag its rows by their handle to change the order. Alt+click a row, or right-click it, to see its details, move it to the top or the end, add it once more, edit its tags, or open its folder.
+
+Above the list, sort a playlist by name, when things were added or modified, or length, and show only photos, videos, or what has a tag. It then plays the way it is shown. pixtag remembers how each playlist is sorted, and **My order** brings back the order you made. **Keep as my order** replaces that one, after asking.
+
+Deleting a playlist, or removing something from one, never touches the files.
 
 Playlists go on by themselves, passing any file that pixtag cannot show. Photos stay for 5 seconds, or as long as you choose in the bar below them, from 2 to 60 seconds. They wait while you are zoomed in. Loop and shuffle last until you leave the viewer. Shuffling does not change the order of the playlist itself.
 

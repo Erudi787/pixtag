@@ -5,6 +5,8 @@ import { countFiles } from "../folders";
 interface Props {
   /** What to add, in order. */
   files: Photo[];
+  /** The folder they are in, when adding all of it. */
+  from?: string;
   playlists: Playlist[];
   dark: boolean;
   onAdded: (playlist: string) => void;
@@ -12,7 +14,7 @@ interface Props {
 }
 
 /** Adds photos and videos to a playlist, which can be a new one. */
-export function PlaylistPicker({ files, playlists, dark, onAdded, onClose }: Props) {
+export function PlaylistPicker({ files, from, playlists, dark, onAdded, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const id = useId();
@@ -80,7 +82,9 @@ export function PlaylistPicker({ files, playlists, dark, onAdded, onClose }: Pro
       onClick={(event) => event.target === dialog.current && onClose()}
     >
       <div className="tag-editor-body">
-        <h2 id={`${id}-title`}>Add {countFiles(files)} to a playlist</h2>
+        <h2 id={`${id}-title`}>
+          Add {countFiles(files)} {from && `from ${from} `}to a playlist
+        </h2>
         <input
           ref={input}
           value={text}

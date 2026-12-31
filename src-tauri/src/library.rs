@@ -98,6 +98,9 @@ pub struct Query {
     pub sort: Sort,
     /// Photos to list even if they no longer match the filter.
     pub keep: Vec<i64>,
+    /// Whether to list what is in subfolders too, even without a filter.
+    #[serde(default)]
+    pub deep: bool,
 }
 
 /// Ids of folders to show, as `shown`: the ones added to the library, and those
@@ -380,6 +383,7 @@ impl Library {
                  FROM photos
                  WHERE missing = 0 AND (:video IS NULL OR video = :video) AND CASE WHEN :needed = 0
                      THEN ?1 IS NULL OR folder_id = ?1
+                         OR (:deep AND folder_id IN (SELECT id FROM sub))
                      ELSE (?1 IS NULL OR folder_id IN (SELECT id FROM sub))
                          AND (id IN ({MATCHING}) OR id IN (SELECT value FROM json_each(:keep)))
                      END
@@ -390,6 +394,7 @@ impl Library {
             .query_map(
                 named_params! {
                     "?1": query.folder_id,
+                    ":deep": query.deep,
                     ":needed": query.filter.needed(),
                     ":video": query.filter.video(),
                     ":tags": json(&query.filter.tag_ids)?,

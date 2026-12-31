@@ -26,6 +26,7 @@ pub struct Playlist {
 pub struct Item {
     /// Tells apart two of the same file.
     pub item_id: i64,
+    pub modified_ms: i64,
     #[serde(flatten)]
     pub photo: Photo,
 }
@@ -60,7 +61,7 @@ impl Library {
         let tag_ids = tag_ids(&conn, "photo_tags", "photo_id")?;
         let items = conn
             .prepare(&format!(
-                "SELECT {}, i.id AS item_id
+                "SELECT {}, i.id AS item_id, modified_ms
                  FROM playlist_items i JOIN photos ON photos.id = i.photo_id
                  WHERE i.playlist_id = ?1 AND missing = 0 ORDER BY i.position, i.id",
                 photo_columns()
@@ -68,6 +69,7 @@ impl Library {
             .query_map([id], |r| {
                 Ok(Item {
                     item_id: r.get("item_id")?,
+                    modified_ms: r.get("modified_ms")?,
                     photo: self.read_photo(r, &tag_ids)?,
                 })
             })?

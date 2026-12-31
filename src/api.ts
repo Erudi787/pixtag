@@ -48,7 +48,11 @@ export interface Playlist {
   missing: number;
 }
 
-export type PlaylistItem = Photo & { itemId: number };
+export type PlaylistItem = Photo & {
+  itemId: number;
+  /** When the file was last modified. */
+  modifiedMs: number;
+};
 
 export interface DataLocation {
   path: string;
@@ -98,6 +102,8 @@ export interface Query {
   sort: Sort;
   /** Photos to list even if they no longer match the filter. */
   keep: number[];
+  /** Whether to list what is in subfolders too, even without a filter. */
+  deep?: boolean;
 }
 
 /** A new file name for a photo. */

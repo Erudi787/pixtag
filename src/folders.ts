@@ -1,4 +1,10 @@
-import type { Filter, Folder, ScanSummary } from "./api";
+import type { Filter, Folder, Kind, ScanSummary } from "./api";
+
+export const KINDS: Record<Kind, string> = {
+  all: "Photos and videos",
+  photos: "Photos only",
+  videos: "Videos only",
+};
 
 export interface FolderNode {
   id: number;

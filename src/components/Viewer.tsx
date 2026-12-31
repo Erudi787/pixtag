@@ -21,6 +21,7 @@ import {
 } from "@phosphor-icons/react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { flushSync } from "react-dom";
 import { api, type Photo } from "../api";
 import { InfoPanel } from "./InfoPanel";
 import { PHOTO_SECONDS, PhotoControls } from "./PhotoControls";
@@ -55,6 +56,8 @@ const PHOTO_SECONDS_KEY = "photoSeconds";
 const CLICK_PIXELS = 4;
 /** Screen pixels per photo pixel. */
 const MAX_ZOOM = 8;
+/** How much a small photo is enlarged at most to fill the window. */
+const MAX_ENLARGED = 3;
 
 interface Size {
   width: number;
@@ -138,12 +141,19 @@ export function Viewer(props: Props) {
   const [idle, setIdle] = useState(false);
 
   const current = entryKey(photo);
+  const size: Size | null =
+    sizes[fileKey(photo)] ??
+    (photo.width && photo.height ? { width: photo.width, height: photo.height } : null);
+  /** Whether the bars lie over the photo or video, which then gets the whole window. */
+  const floating = fullscreen || (size !== null && size.width > size.height);
+
   useEffect(() => root.current?.focus(), []);
 
   useEffect(() => {
     const element = stage.current!;
     const observer = new ResizeObserver(() =>
-      setStageSize({ width: element.clientWidth, height: element.clientHeight }),
+      // Before the next frame, or going on to a wide photo would show it jump.
+      flushSync(() => setStageSize({ width: element.clientWidth, height: element.clientHeight })),
     );
     observer.observe(element);
     return () => observer.disconnect();
@@ -163,7 +173,7 @@ export function Viewer(props: Props) {
   }, [fullscreen]);
 
   useEffect(() => {
-    if (!fullscreen) return;
+    if (!floating) return;
     let timer: ReturnType<typeof setTimeout>;
     const wake = () => {
       setIdle(false);
@@ -181,7 +191,7 @@ export function Viewer(props: Props) {
       clearTimeout(timer);
       setIdle(false);
     };
-  }, [fullscreen]);
+  }, [floating]);
 
   useEffect(() => {
     if (!video) return;
@@ -226,22 +236,19 @@ export function Viewer(props: Props) {
   });
   useEffect(() => (video ? continueVideo(video) : undefined), [video]);
 
-  const size: Size | null =
-    sizes[fileKey(photo)] ??
-    (photo.width && photo.height ? { width: photo.width, height: photo.height } : null);
   /** The scale at which one photo pixel is one screen pixel. */
   const actual = 1 / window.devicePixelRatio;
-  // Unlike small photos, small videos are enlarged to fill the window.
+  // Small ones are enlarged to fill the window, but tiny photos would only be a blur.
   const fit = size
     ? Math.min(
         stageSize.width / size.width,
         stageSize.height / size.height,
-        photo.video ? Infinity : actual,
+        photo.video ? Infinity : actual * MAX_ENLARGED,
       )
     : actual;
   const closest = photo.video ? Math.max(fit, actual) * MAX_ZOOM : Math.max(fit, actual * MAX_ZOOM);
   /** Where a double click zooms to. */
-  const closeUp = photo.video && fit >= actual ? fit * 2 : actual;
+  const closeUp = fit >= actual ? fit * 2 : actual;
 
   const keepInside = (v: View): View => {
     const limit = (photo: number, stage: number) => Math.max(0, (photo * v.scale - stage) / 2);
@@ -507,7 +514,7 @@ export function Viewer(props: Props) {
   return (
     <div
       className="viewer"
-      data-fullscreen={fullscreen || undefined}
+      data-floating={floating || undefined}
       data-idle={idle || undefined}
       ref={root}
       role="dialog"

@@ -1130,6 +1130,32 @@ fn playlists_can_mix_photos_and_videos() {
     assert_eq!(playing(&f, list), "apbp");
     let items = f.library.playlist_items(list).unwrap();
     assert!(items[0].photo.video && !items[1].photo.video);
+    assert!(items.iter().all(|item| item.modified_ms > 0));
+}
+
+#[test]
+fn everything_in_a_folder_can_be_added_in_order() {
+    let f = Fixture::new();
+    for (i, name) in ["Trip/b.jpg", "Trip/a.jpg", "Trip/Day/c.jpg", "other.jpg"]
+        .iter()
+        .enumerate()
+    {
+        f.photo(name, 60 * i as u8);
+    }
+    f.start();
+    let folders = f.library.folders(&Filter::default()).unwrap();
+    let trip = folders.iter().find(|x| x.path.ends_with("Trip")).unwrap();
+    let names = |deep| -> Vec<String> {
+        let query = Query {
+            folder_id: Some(trip.id),
+            deep,
+            ..Default::default()
+        };
+        let photos = f.library.photos(&query).unwrap();
+        photos.into_iter().map(|p| p.name).collect()
+    };
+    assert_eq!(names(false), ["a.jpg", "b.jpg"]);
+    assert_eq!(names(true), ["a.jpg", "b.jpg", "c.jpg"]);
 }
 
 #[test]

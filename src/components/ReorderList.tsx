@@ -26,6 +26,8 @@ interface Props<T> {
   rowHeight: number;
   /** Drag rows by their handle only, for rows that can be clicked. */
   byGrip?: boolean;
+  /** Whether the order is fixed for now. */
+  fixed?: boolean;
   /** Called all through a drag, with each new order. */
   onReorder: (items: T[]) => void;
   /** Called once an item is dropped in a new place. */
@@ -36,7 +38,8 @@ interface Props<T> {
 
 /** A list whose order can be changed by dragging, or with the arrow keys on a handle. */
 export function ReorderList<T>(props: Props<T>) {
-  const { items, idOf, nameOf, label, rowHeight, byGrip, onReorder, onDrop, control } = props;
+  const { items, idOf, nameOf, label, rowHeight, byGrip, fixed, onReorder, onDrop, control } =
+    props;
   const scroller = useRef<HTMLDivElement>(null);
   const [dragging, setDragging] = useState<number | null>(null);
   /** The same, but up to date between two renders. */
@@ -118,7 +121,7 @@ export function ReorderList<T>(props: Props<T>) {
               aria-setsize={items.length}
               style={{ height: rowHeight, transform: `translateY(${start}px)` }}
               onPointerDown={(event) => {
-                if (event.button !== 0) return;
+                if (event.button !== 0 || fixed) return;
                 if (byGrip && !(event.target as Element).closest(".grip")) return;
                 pointer.current = event.clientY;
                 held.current = id;
@@ -129,8 +132,9 @@ export function ReorderList<T>(props: Props<T>) {
               <button
                 type="button"
                 className="grip"
+                disabled={fixed}
                 aria-label={`Move ${nameOf(item)}`}
-                title="Drag, or press Up and Down"
+                title={fixed ? undefined : "Drag, or press Up and Down"}
                 onKeyDown={(event) => {
                   const step = { ArrowUp: -1, ArrowDown: 1 }[event.key];
                   if (!step) return;
